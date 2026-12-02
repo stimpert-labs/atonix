@@ -325,6 +325,19 @@ SCENARIOS = [
         ],
         requests=3,
     ),
+    Scenario(
+        "models.get_model strict failure",
+        "models",
+        "get_model",
+        (MODEL_ID,),
+        {"include_config": True, "include_state": True, "include_actions": True, "strict": True},
+        routes=[
+            ("GET", f"/v1/models/{MODEL_ID}/config", [ok([make_model_config()])]),
+            ("GET", f"/v1/models/{MODEL_ID}/state", [Response(500, json={"Results": [{"Message": "boom"}]})]),
+            ("GET", f"/v1/models/{MODEL_ID}/actions", [ok(make_action_items(1))]),
+        ],
+        requests=2,
+    ),
     # --- ProcessData ---
     Scenario(
         "process_data.get_servers",

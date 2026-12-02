@@ -995,6 +995,15 @@ class TestAsyncModelsEdgeCases:
 
     @pytest.mark.anyio
     @respx.mock
+    async def test_get_model_strict_raises(self, async_mock_client):
+        """async get_model(strict=True) should re-raise sub-fetch errors."""
+        model_id = "model-strict-fail"
+        respx.get(f"{BASE_URL}/v1/models/{model_id}/config").mock(return_value=Response(404, json={"Success": False}))
+        with pytest.raises(NotFoundError):
+            await async_mock_client.models.get_model(model_id, include_config=True, strict=True)
+
+    @pytest.mark.anyio
+    @respx.mock
     async def test_get_model_config_external(self, async_mock_client):
         """async get_model_config should detect ExternalModelConfiguration."""
         from atonix.object_models.models import ExternalModelConfiguration
