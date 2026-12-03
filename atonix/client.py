@@ -619,23 +619,24 @@ class AtonixClient(_BaseAtonixClient):
         Raises:
             AtonixError: On API or network errors.
         """
-        url, params, headers, content = self._prepare_request(
-            method,
-            endpoint,
-            params=kwargs.pop("params", None),
-            json_body=kwargs.pop("json", None),
-            headers=kwargs.pop("headers", None),
-        )
-        if content is not None:
-            kwargs["content"] = content
+        params = kwargs.pop("params", None)
+        json_body = kwargs.pop("json", None)
+        extra_headers = kwargs.pop("headers", None)
 
         attempts = self._attempts
         for attempt in range(1, attempts + 1):
+            # Sign per attempt: the signature embeds a timestamp, so a retry after
+            # backoff must not reuse the first attempt's headers.
+            url, clean_params, headers, content = self._prepare_request(
+                method, endpoint, params=params, json_body=json_body, headers=extra_headers
+            )
+            if content is not None:
+                kwargs["content"] = content
             try:
                 response = self._client.request(
                     method=method,
                     url=url,
-                    params=params,
+                    params=clean_params,
                     headers=headers,
                     **kwargs,
                 )
@@ -788,23 +789,25 @@ class AsyncAtonixClient(_BaseAtonixClient):
         Raises:
             AtonixError: On API or network errors.
         """
-        url, params, headers, content = self._prepare_request(
-            method,
-            endpoint,
-            params=kwargs.pop("params", None),
-            json_body=kwargs.pop("json", None),
-            headers=kwargs.pop("headers", None),
-        )
-        if content is not None:
-            kwargs["content"] = content
+        params = kwargs.pop("params", None)
+        json_body = kwargs.pop("json", None)
+        extra_headers = kwargs.pop("headers", None)
 
         attempts = self._attempts
         for attempt in range(1, attempts + 1):
+            # RSA signing is CPU-bound; run it in a worker thread so it doesn't block
+            # the event loop under concurrent load. Sign per attempt: the signature
+            # embeds a timestamp, so a retry after backoff must not reuse old headers.
+            url, clean_params, headers, content = await asyncio.to_thread(
+                self._prepare_request, method, endpoint, params=params, json_body=json_body, headers=extra_headers
+            )
+            if content is not None:
+                kwargs["content"] = content
             try:
                 response = await self._client.request(
                     method=method,
                     url=url,
-                    params=params,
+                    params=clean_params,
                     headers=headers,
                     **kwargs,
                 )
