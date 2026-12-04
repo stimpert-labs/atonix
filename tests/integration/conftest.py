@@ -5,46 +5,36 @@
 import os
 
 import pytest
-from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import serialization
 
 from atonix.client import AtonixClient
 
 
-def _load_private_key(path: str):
-    """Load RSA private key from PEM file."""
-    with open(path, "rb") as key_file:
-        return serialization.load_pem_private_key(key_file.read(), password=None, backend=default_backend())
+def _create_live_client() -> AtonixClient:
+    """Create a real AtonixClient from environment variables, or skip if unconfigured.
 
+    Credentials and target environment are resolved by ``AtonixClient`` from the
+    standard environment variables: ``ATONIX_API_KEY``, ``ATONIX_PRIVATE_KEY`` or
+    ``ATONIX_PRIVATE_KEY_PATH``, optional ``ATONIX_PRIVATE_KEY_PASSWORD``, and
+    optional ``ATONIX_ENVIRONMENT`` (defaults to ``US``).
 
-@pytest.fixture(scope="session")
-def api_key():
-    """Load API key from environment variable."""
-    key = os.environ.get("ATONIX_API_KEY")
-    if not key:
-        pytest.skip("ATONIX_API_KEY environment variable not set")
-    return key
-
-
-@pytest.fixture(scope="session")
-def private_key():
-    """Load private key from path specified in environment variable."""
-    key_path = os.environ.get("ATONIX_PRIVATE_KEY_PATH")
-    if not key_path:
-        pytest.skip("ATONIX_PRIVATE_KEY_PATH environment variable not set")
-    if not os.path.exists(key_path):
-        pytest.skip(f"Private key file not found: {key_path}")
-    return _load_private_key(key_path)
-
-
-@pytest.fixture(scope="session")
-def live_client(api_key, private_key):
-    """Create a real AtonixClient for integration testing.
-
-    The target comes from ATONIX_ENVIRONMENT (a region name such as ``US``/``INDIA``,
-    or a base URL), resolved by the client itself; it defaults to US.
+    Returns:
+        Configured ``AtonixClient`` instance.
     """
-    return AtonixClient(api_key=api_key, private_key=private_key)
+    if not os.environ.get("ATONIX_API_KEY"):
+        pytest.skip("ATONIX_API_KEY environment variable not set")
+    if not os.environ.get("ATONIX_PRIVATE_KEY"):
+        key_path = os.environ.get("ATONIX_PRIVATE_KEY_PATH")
+        if not key_path:
+            pytest.skip("ATONIX_PRIVATE_KEY or ATONIX_PRIVATE_KEY_PATH environment variable not set")
+        if not os.path.exists(key_path):
+            pytest.skip(f"Private key file not found: {key_path}")
+    return AtonixClient()
+
+
+@pytest.fixture(scope="session")
+def live_client() -> AtonixClient:
+    """Session-scoped AtonixClient fixture for live integration tests."""
+    return _create_live_client()
 
 
 @pytest.fixture(scope="session")
