@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
 ### Added
 - `Models.get_model` and `AsyncModels.get_model` take a `strict` argument. With `strict=True`, an
   error while fetching the config, state, or actions is raised instead of being logged and leaving
@@ -179,7 +181,8 @@ First open-source release.
 ### Security
 - Bumped `cryptography` to a patched release.
 
-[Unreleased]: https://github.com/stimpert-labs/atonix/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/stimpert-labs/atonix/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/stimpert-labs/atonix/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stimpert-labs/atonix/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stimpert-labs/atonix/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stimpert-labs/atonix/compare/v0.6.0...v0.7.0
