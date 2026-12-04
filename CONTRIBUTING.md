@@ -431,7 +431,8 @@ Replace `minor` with `patch` or `major` as needed.
    works against a real API.
    ```bash
    export ATONIX_API_KEY=...               # your API key
-   export ATONIX_PRIVATE_KEY_PATH=...      # path to your PEM private key
+   export ATONIX_PRIVATE_KEY_PATH=...      # path to your PEM private key (or set ATONIX_PRIVATE_KEY)
+   export ATONIX_PRIVATE_KEY_PASSWORD=...  # optional: password if the private key is encrypted
    export ATONIX_ENVIRONMENT=US            # optional, defaults to US
    export ATONIX_TEST_ISSUE_ID=...         # optional: throwaway issue for write tests
    export ATONIX_LIVE_PERMANENT_WRITES=1   # optional: also run writes the API can't undo

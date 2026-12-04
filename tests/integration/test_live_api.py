@@ -8,8 +8,9 @@ They will be skipped if the required environment variables are not set.
 
 Required environment variables:
     ATONIX_API_KEY: Your Atonix API key
-    ATONIX_PRIVATE_KEY_PATH: Path to your RSA private key PEM file
-    ATONIX_ENVIRONMENT: (Optional) "US" or "INDIA", defaults to "US"
+    ATONIX_PRIVATE_KEY_PATH: Path to your RSA private key PEM file (or set ATONIX_PRIVATE_KEY)
+    ATONIX_PRIVATE_KEY_PASSWORD: (Optional) Password if your private key is encrypted
+    ATONIX_ENVIRONMENT: (Optional) "US", "INDIA", or a base URL; defaults to "US"
 
 Run with:
     export ATONIX_API_KEY="your-key"
