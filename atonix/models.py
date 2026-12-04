@@ -97,6 +97,7 @@ def _model(
     include_actions: bool,
     actions_changed_after: datetime | None,
     actions_changed_before: datetime | None,
+    strict: bool,
 ) -> Op[Model]:
     if isinstance(model, Model):
         model_id = model.model_id
@@ -105,17 +106,22 @@ def _model(
         model_id = model
         result_model = Model(model_id=model_id)
 
-    # Each part is optional: a failure is logged and leaves that field unset.
+    # Each part is optional: a failure is logged and leaves that field unset,
+    # unless strict=True, in which case the error propagates.
     if include_config:
         try:
             result_model.config = yield from _model_config(model_id)
         except Exception as e:
+            if strict:
+                raise
             logger.warning("Failed to fetch config for model %s: %s", model_id, e)
 
     if include_state:
         try:
             result_model.alert_state = yield from _model_state(model_id)
         except Exception as e:
+            if strict:
+                raise
             logger.warning("Failed to fetch state for model %s: %s", model_id, e)
 
     if include_actions:
@@ -124,6 +130,8 @@ def _model(
                 _model_actions(model_id, actions_changed_after, actions_changed_before)
             )
         except Exception as e:
+            if strict:
+                raise
             logger.warning("Failed to fetch actions for model %s: %s", model_id, e)
 
     return result_model
@@ -262,6 +270,7 @@ class Models(BaseResource):
         include_actions: bool = False,
         actions_changed_after: datetime | None = None,
         actions_changed_before: datetime | None = None,
+        strict: bool = False,
     ) -> Model:
         """
         Get a Model object, optionally including configuration, state, and actions.
@@ -273,12 +282,25 @@ class Models(BaseResource):
             include_actions: Whether to fetch and include recent actions.
             actions_changed_after: Filter actions modified after this date (only used if include_actions=True).
             actions_changed_before: Filter actions modified before this date (only used if include_actions=True).
+            strict: If True, an error while fetching config, state, or actions is raised. If False
+                (the default), the error is logged at WARNING and that field is left as ``None``.
 
         Returns:
             A Model object with the requested information populated.
+
+        Raises:
+            AtonixError: If ``strict=True`` and one of the requested sub-fetches fails.
         """
         return self._run(
-            _model(model, include_config, include_state, include_actions, actions_changed_after, actions_changed_before)
+            _model(
+                model,
+                include_config,
+                include_state,
+                include_actions,
+                actions_changed_after,
+                actions_changed_before,
+                strict,
+            )
         )
 
 
@@ -412,6 +434,7 @@ class AsyncModels(AsyncBaseResource):
         include_actions: bool = False,
         actions_changed_after: datetime | None = None,
         actions_changed_before: datetime | None = None,
+        strict: bool = False,
     ) -> Model:
         """
         Get a Model object, optionally including configuration, state, and actions.
@@ -423,10 +446,23 @@ class AsyncModels(AsyncBaseResource):
             include_actions: Whether to fetch and include recent actions.
             actions_changed_after: Filter actions modified after this date (only used if include_actions=True).
             actions_changed_before: Filter actions modified before this date (only used if include_actions=True).
+            strict: If True, an error while fetching config, state, or actions is raised. If False
+                (the default), the error is logged at WARNING and that field is left as ``None``.
 
         Returns:
             A Model object with the requested information populated.
+
+        Raises:
+            AtonixError: If ``strict=True`` and one of the requested sub-fetches fails.
         """
         return await self._run(
-            _model(model, include_config, include_state, include_actions, actions_changed_after, actions_changed_before)
+            _model(
+                model,
+                include_config,
+                include_state,
+                include_actions,
+                actions_changed_after,
+                actions_changed_before,
+                strict,
+            )
         )

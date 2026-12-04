@@ -4,9 +4,11 @@
 
 from datetime import UTC, datetime
 
+import pytest
 import respx
 from httpx import Response
 
+from atonix.exceptions import NotFoundError, ServerError
 from atonix.models import Models
 from atonix.object_models.models import (
     Action,
@@ -233,7 +235,7 @@ class TestGetModelConfig:
 
 
 class TestGetModel:
-    """Tests for Models.get_model() error-suppression branches."""
+    """Tests for Models.get_model() error-suppression and strict branches."""
 
     @respx.mock
     def test_get_model_config_failure_is_suppressed(self, mock_client):
@@ -270,3 +272,42 @@ class TestGetModel:
 
         assert result.model_id == model_id
         assert result.actions is None
+
+    @respx.mock
+    def test_get_model_strict_raises_on_config_failure(self, mock_client):
+        """get_model(strict=True) should re-raise a config fetch failure."""
+        model_id = "22222222-2222-2222-2222-222222222222"
+        respx.get(f"{BASE_URL}/v1/models/{model_id}/config").mock(return_value=Response(404, json={"Success": False}))
+
+        with pytest.raises(NotFoundError):
+            Models(mock_client).get_model(model_id, include_config=True, strict=True)
+
+    @respx.mock
+    def test_get_model_strict_raises_on_state_failure(self, mock_client):
+        """get_model(strict=True) should re-raise a state fetch failure."""
+        model_id = "22222222-2222-2222-2222-222222222222"
+        respx.get(f"{BASE_URL}/v1/models/{model_id}/state").mock(return_value=Response(500, json={"Success": False}))
+
+        with pytest.raises(ServerError):
+            Models(mock_client).get_model(model_id, include_state=True, strict=True)
+
+    @respx.mock
+    def test_get_model_strict_raises_on_actions_failure(self, mock_client):
+        """get_model(strict=True) should re-raise an actions fetch failure."""
+        model_id = "22222222-2222-2222-2222-222222222222"
+        respx.get(f"{BASE_URL}/v1/models/{model_id}/actions").mock(return_value=Response(500, json={"Success": False}))
+
+        with pytest.raises(ServerError):
+            Models(mock_client).get_model(model_id, include_actions=True, strict=True)
+
+    @respx.mock
+    def test_get_model_strict_succeeds_when_fetches_succeed(self, mock_client):
+        """get_model(strict=True) should return normally when every sub-fetch succeeds."""
+        model_id = "22222222-2222-2222-2222-222222222222"
+        respx.get(f"{BASE_URL}/v1/models/{model_id}/state").mock(
+            return_value=Response(200, json=make_api_response([make_alert_state()]))
+        )
+
+        result = Models(mock_client).get_model(model_id, include_state=True, strict=True)
+
+        assert result.alert_state is not None

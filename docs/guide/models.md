@@ -48,6 +48,19 @@ if model.actions:
         print(action.change_date, action.action_type, action.action_note)
 ```
 
+By default, a failure while fetching the config, state, or actions is logged at `WARNING` and
+that field is left as `None`, so you can't tell "no value" apart from "the fetch failed". Pass
+`strict=True` to have the error raised instead:
+
+```python
+from atonix.exceptions import AtonixError
+
+try:
+    model = client.models.get_model("model-guid", include_config=True, include_state=True, strict=True)
+except AtonixError as e:
+    print("Couldn't load the model:", e)
+```
+
 ## State and actions across an asset
 
 To check many models at once, query by asset instead of model by model:
