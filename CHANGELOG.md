@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error while fetching the config, state, or actions is raised instead of being logged and leaving
   the field as `None`. The default (`False`) keeps the existing behavior. (#16)
 
+### Fixed
+- `AsyncAtonixClient` now runs RSA request signing in a worker thread (`asyncio.to_thread`)
+  instead of on the event loop, so concurrent requests no longer block other coroutines. (#18)
+- Both clients re-sign each retry attempt. Previously a retry resent the first attempt's
+  signature, whose timestamp aged by the backoff delay and could be rejected as stale. (#18)
+
 ## [0.9.0] - 2026-11-17
 
 ### Added

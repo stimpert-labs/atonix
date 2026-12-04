@@ -134,6 +134,26 @@ class TestAtonixClient:
         assert len(respx.calls) == 2
 
     @respx.mock
+    def test_retry_is_signed_with_fresh_timestamp(self, mock_private_key, monkeypatch):
+        """Each retry attempt gets a new signature, not the first attempt's stale one (#18)."""
+        from types import SimpleNamespace
+
+        clock = iter([1_000.0, 1_002.0])
+        monkeypatch.setattr("atonix.client.time", SimpleNamespace(time=lambda: next(clock), sleep=lambda _: None))
+        route = respx.get(f"{BASE_URL}/v1/assets")
+        route.side_effect = [
+            Response(503, json={"Success": False}),
+            Response(200, json=make_api_response([])),
+        ]
+
+        client = AtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=2, timeout=5)
+        client.get("/v1/assets")
+
+        first, second = (call.request for call in route.calls)
+        assert first.headers["x-atx-auth"].split(":")[1] == "1000000"
+        assert second.headers["x-atx-auth"].split(":")[1] == "1002000"
+
+    @respx.mock
     def test_init_loads_private_key_from_env_var(self, monkeypatch, mock_private_key):
         """Client should load private key from ATONIX_PRIVATE_KEY env var."""
         key_bytes = mock_private_key.private_bytes(

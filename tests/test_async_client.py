@@ -1064,3 +1064,57 @@ class TestAsyncModelsEdgeCases:
         params = route.calls.last.request.url.params
         assert params["favorite"] == "true"
         assert params["includeDescendants"] == "true"
+
+
+class TestAsyncSigningOffload:
+    """RSA signing must not run on the event loop, and retries are re-signed (#18)."""
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_signing_runs_off_event_loop_thread(self, async_mock_client, monkeypatch):
+        import threading
+
+        from atonix.client import Auth
+
+        loop_thread = threading.get_ident()
+        signing_threads: list[int] = []
+        original = Auth.get_auth_headers
+
+        def spy(self, *args, **kwargs):
+            signing_threads.append(threading.get_ident())
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Auth, "get_auth_headers", spy)
+        respx.get(f"{BASE_URL}/v1/assets").mock(return_value=Response(200, json=make_api_response([])))
+
+        await async_mock_client.get("/v1/assets")
+
+        assert len(signing_threads) == 1
+        assert signing_threads[0] != loop_thread
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_retry_is_signed_with_fresh_timestamp(self, mock_private_key, monkeypatch):
+        import asyncio
+        from types import SimpleNamespace
+
+        async def noop(_):
+            pass
+
+        monkeypatch.setattr(asyncio, "sleep", noop)
+        clock = iter([1_000.0, 1_002.0])
+        monkeypatch.setattr("atonix.client.time", SimpleNamespace(time=lambda: next(clock)))
+
+        route = respx.post(f"{BASE_URL}/v1/issues")
+        route.side_effect = [
+            Response(503, json={"Success": False}),
+            Response(200, json=make_api_response([])),
+        ]
+        client = AsyncAtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=2)
+
+        await client.post("/v1/issues", json={"a": 1})
+
+        first, second = (call.request for call in route.calls)
+        assert first.headers["x-atx-auth"].split(":")[1] == "1000000"
+        assert second.headers["x-atx-auth"].split(":")[1] == "1002000"
+        assert first.content == second.content
