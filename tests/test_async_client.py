@@ -1107,7 +1107,8 @@ class TestAsyncSigningOffload:
 
         route = respx.post(f"{BASE_URL}/v1/issues")
         route.side_effect = [
-            Response(503, json={"Success": False}),
+            # 429: a POST is retried only when the server rejected it unprocessed (#97).
+            Response(429, json={"Success": False}),
             Response(200, json=make_api_response([])),
         ]
         client = AsyncAtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=2)
@@ -1118,3 +1119,80 @@ class TestAsyncSigningOffload:
         assert first.headers["x-atx-auth"].split(":")[1] == "1000000"
         assert second.headers["x-atx-auth"].split(":")[1] == "1002000"
         assert first.content == second.content
+
+
+class TestAsyncIdempotentRetries:
+    """Async parity: non-idempotent requests are never replayed after the server may have acted (#97)."""
+
+    @pytest.fixture
+    def client(self, mock_private_key, monkeypatch):
+        import asyncio
+
+        async def noop(_):
+            pass
+
+        monkeypatch.setattr(asyncio, "sleep", noop)
+        return AsyncAtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=3)
+
+    @staticmethod
+    def _new_issue():
+        return IssueCreate(
+            asset_id="00000000-0000-0000-0000-000000000001",
+            title="New Issue",
+            category_desc="Maintenance",
+            issue_class_type_desc="Mechanical",
+        )
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_create_issue_502_is_not_retried(self, client):
+        route = respx.post(f"{BASE_URL}/v1/issues").mock(return_value=Response(502, json={"Success": False}))
+
+        with pytest.raises(ServerError):
+            await client.issues.create_issue(self._new_issue())
+        assert route.call_count == 1
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_create_issue_read_timeout_is_not_retried(self, client):
+        import httpx
+
+        route = respx.post(f"{BASE_URL}/v1/issues").mock(side_effect=httpx.ReadTimeout("timed out"))
+
+        with pytest.raises(APIError, match="Network error"):
+            await client.issues.create_issue(self._new_issue())
+        assert route.call_count == 1
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_get_read_timeout_is_retried(self, client):
+        import httpx
+
+        route = respx.get(f"{BASE_URL}/v1/assets")
+        route.side_effect = [httpx.ReadTimeout("timed out"), Response(200, json=make_api_response([]))]
+
+        assert (await client.get("/v1/assets"))["Success"] is True
+        assert route.call_count == 2
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_post_connect_error_is_retried(self, client):
+        import httpx
+
+        route = respx.post(f"{BASE_URL}/v1/issues")
+        route.side_effect = [
+            httpx.ConnectError("refused"),
+            Response(200, json=make_api_response([make_issue()], type_name="Issue")),
+        ]
+
+        await client.issues.create_issue(self._new_issue())
+        assert route.call_count == 2
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_post_opt_in_idempotent_is_retried(self, client):
+        route = respx.post(f"{BASE_URL}/v1/custom")
+        route.side_effect = [Response(503, json={"Success": False}), Response(200, json={"Success": True})]
+
+        await client.post("/v1/custom", json={}, idempotent=True)
+        assert route.call_count == 2

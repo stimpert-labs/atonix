@@ -101,6 +101,42 @@ def _clock_skew_hint(message: str, response: httpx.Response | None) -> str:
     return ""
 
 
+# Methods RFC 9110 defines as idempotent: sending one twice has the same effect as once.
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+
+# Statuses worth retrying. 429 is safe for any method: the server rejected the request unprocessed.
+_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+# Errors raised before the request reached the server, so retrying them can't duplicate anything.
+_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def _is_idempotent(method: str, idempotent: bool | None) -> bool:
+    """Resolve a request's ``idempotent`` flag, defaulting from its HTTP method."""
+    return method.upper() in _IDEMPOTENT_METHODS if idempotent is None else idempotent
+
+
+def _should_retry_status(status_code: int, idempotent: bool) -> bool:
+    """Whether a failed response may be retried.
+
+    A 5xx can come back after the server already acted on the request, so it is retried
+    only for idempotent requests. A 429 is retried for any request.
+    """
+    if status_code == 429:
+        return True
+    return idempotent and status_code in _RETRYABLE_STATUSES
+
+
+def _should_retry_error(error: httpx.RequestError, idempotent: bool) -> bool:
+    """Whether a transport error may be retried.
+
+    Read timeouts and protocol errors can happen after the server processed the request,
+    so they are retried only for idempotent requests. Connection failures never reached
+    the server and are retried for any request.
+    """
+    return idempotent or isinstance(error, _NOT_SENT_ERRORS)
+
+
 def _encode_json_body(body: Any) -> bytes:
     """Serialize a JSON request body once, to the exact bytes that are signed and sent.
 
@@ -554,6 +590,8 @@ class AtonixClient(_BaseAtonixClient):
             timeout: Request timeout in seconds.
             max_retries: Maximum attempts per request for transient errors (429, 5xx, network).
                 ``0`` or ``1`` disables retries; every request is always attempted at least once.
+                Non-idempotent requests (POST, PATCH) are retried only on 429 or a failed
+                connection, never after the server may have processed them.
             allow_insecure: Permit a plain ``http://`` custom environment URL. Only
                 intended for local testing; credentials are sent unencrypted.
             verify: TLS server verification. ``True`` (default) uses the certifi CA bundle
@@ -604,13 +642,21 @@ class AtonixClient(_BaseAtonixClient):
         """Close the underlying HTTP client."""
         self._client.close()
 
-    def request(self, method: str, endpoint: str, **kwargs: Any) -> Any:
+    def request(self, method: str, endpoint: str, *, idempotent: bool | None = None, **kwargs: Any) -> Any:
         """
         Executes a synchronous HTTP request to the Atonix API with retry logic.
+
+        Retries 429 responses and connection failures for every method. 5xx responses,
+        read timeouts and other errors that can occur after the server acted on the request
+        are retried only when the request is idempotent, so a ``POST`` that creates something
+        is never sent twice.
 
         Args:
             method: HTTP method (GET, POST, etc.)
             endpoint: API endpoint (e.g., "/v1/assets")
+            idempotent: Whether the request is safe to send more than once. Defaults to
+                ``True`` for GET, HEAD, OPTIONS, PUT and DELETE and ``False`` otherwise; pass
+                ``True`` for a POST or PATCH that only reads or overwrites.
             **kwargs: Additional arguments passed to httpx.Client.request.
 
         Returns:
@@ -622,6 +668,7 @@ class AtonixClient(_BaseAtonixClient):
         params = kwargs.pop("params", None)
         json_body = kwargs.pop("json", None)
         extra_headers = kwargs.pop("headers", None)
+        idempotent = _is_idempotent(method, idempotent)
 
         attempts = self._attempts
         for attempt in range(1, attempts + 1):
@@ -643,7 +690,7 @@ class AtonixClient(_BaseAtonixClient):
                 response.raise_for_status()
                 return self._handle_response(response)
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in [429, 500, 502, 503, 504] and attempt < attempts:
+                if attempt < attempts and _should_retry_status(e.response.status_code, idempotent):
                     wait_time = 2 ** (attempt - 1)
                     logger.warning(
                         "Request failed with %d. Retrying in %ds... (Attempt %d/%d)",
@@ -656,7 +703,7 @@ class AtonixClient(_BaseAtonixClient):
                     continue
                 return self._handle_response(e.response, cause=e)
             except httpx.RequestError as e:
-                if attempt < attempts:
+                if attempt < attempts and _should_retry_error(e, idempotent):
                     logger.warning("Request error: %s. Retrying...", str(e))
                     time.sleep(1)
                     continue
@@ -724,6 +771,8 @@ class AsyncAtonixClient(_BaseAtonixClient):
             timeout: Request timeout in seconds.
             max_retries: Maximum attempts per request for transient errors (429, 5xx, network).
                 ``0`` or ``1`` disables retries; every request is always attempted at least once.
+                Non-idempotent requests (POST, PATCH) are retried only on 429 or a failed
+                connection, never after the server may have processed them.
             allow_insecure: Permit a plain ``http://`` custom environment URL. Only
                 intended for local testing; credentials are sent unencrypted.
             verify: TLS server verification. ``True`` (default) uses the certifi CA bundle
@@ -774,13 +823,21 @@ class AsyncAtonixClient(_BaseAtonixClient):
         """Close the underlying HTTP client."""
         await self._client.aclose()
 
-    async def request(self, method: str, endpoint: str, **kwargs: Any) -> Any:
+    async def request(self, method: str, endpoint: str, *, idempotent: bool | None = None, **kwargs: Any) -> Any:
         """
         Executes an asynchronous HTTP request to the Atonix API with retry logic.
+
+        Retries 429 responses and connection failures for every method. 5xx responses,
+        read timeouts and other errors that can occur after the server acted on the request
+        are retried only when the request is idempotent, so a ``POST`` that creates something
+        is never sent twice.
 
         Args:
             method: HTTP method (GET, POST, etc.)
             endpoint: API endpoint (e.g., "/v1/assets")
+            idempotent: Whether the request is safe to send more than once. Defaults to
+                ``True`` for GET, HEAD, OPTIONS, PUT and DELETE and ``False`` otherwise; pass
+                ``True`` for a POST or PATCH that only reads or overwrites.
             **kwargs: Additional arguments passed to httpx.AsyncClient.request.
 
         Returns:
@@ -792,6 +849,7 @@ class AsyncAtonixClient(_BaseAtonixClient):
         params = kwargs.pop("params", None)
         json_body = kwargs.pop("json", None)
         extra_headers = kwargs.pop("headers", None)
+        idempotent = _is_idempotent(method, idempotent)
 
         attempts = self._attempts
         for attempt in range(1, attempts + 1):
@@ -814,7 +872,7 @@ class AsyncAtonixClient(_BaseAtonixClient):
                 response.raise_for_status()
                 return self._handle_response(response)
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in [429, 500, 502, 503, 504] and attempt < attempts:
+                if attempt < attempts and _should_retry_status(e.response.status_code, idempotent):
                     wait_time = 2 ** (attempt - 1)
                     logger.warning(
                         "Request failed with %d. Retrying in %ds... (Attempt %d/%d)",
@@ -827,7 +885,7 @@ class AsyncAtonixClient(_BaseAtonixClient):
                     continue
                 return self._handle_response(e.response, cause=e)
             except httpx.RequestError as e:
-                if attempt < attempts:
+                if attempt < attempts and _should_retry_error(e, idempotent):
                     logger.warning("Request error: %s. Retrying...", str(e))
                     await asyncio.sleep(1)
                     continue

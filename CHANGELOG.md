@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Retries no longer replay requests the server may already have processed. A 5xx response, read
+  timeout or dropped connection is now retried only for idempotent requests (GET, PUT, DELETE,
+  `patch_issue`, process data reads and writes), so `create_issue`, `add_keyword` and
+  `create_discussion_entry` can no longer create duplicates. 429 responses and failed connections
+  are still retried for every request. `AtonixClient.request` and `AsyncAtonixClient.request` (and
+  `get`/`post`/...) take an `idempotent` argument to override the default per call. (#97)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
