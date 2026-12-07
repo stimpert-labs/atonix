@@ -43,6 +43,7 @@ from atonix.exceptions import (
     QuerySizeError,
     RateLimitError,
     ServerError,
+    TagDataError,
     UnexpectedResponseError,
 )
 from atonix.issues import AsyncIssues, Issues
@@ -78,6 +79,7 @@ __all__ = [  # noqa: RUF022
     "ServerError",
     "UnexpectedResponseError",
     "QuerySizeError",
+    "TagDataError",
     "__author__",
     "__copyright__",
     "__license__",
