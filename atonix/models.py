@@ -7,8 +7,18 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
-from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _to_utc_ms_str, call, collect, single
-from atonix.object_models.common import APIResponse
+from atonix.base import (
+    AsyncBaseResource,
+    BaseResource,
+    Op,
+    Pager,
+    _parse_api_response,
+    _to_utc_ms_str,
+    call,
+    collect,
+    single,
+)
+from atonix.exceptions import NoResultsError
 from atonix.object_models.models import (
     Action,
     AlertState,
@@ -64,9 +74,14 @@ def _model_actions(
 def _model_config(model_id: str) -> Op[ModelConfiguration | ExternalModelConfiguration]:
     data = yield from call("GET", f"/v1/models/{model_id}/config")
     # The response's Type decides which configuration model to parse into.
-    if data.get("Type", "ModelConfiguration") == "ExternalModelConfiguration":
-        return APIResponse[ExternalModelConfiguration](**data).results[0]
-    return APIResponse[ModelConfiguration](**data).results[0]
+    is_external = isinstance(data, dict) and data.get("Type") == "ExternalModelConfiguration"
+    config_type: type[ModelConfiguration | ExternalModelConfiguration] = (
+        ExternalModelConfiguration if is_external else ModelConfiguration
+    )
+    results = _parse_api_response(config_type, data).results
+    if not results:
+        raise NoResultsError(f"No configuration found for model {model_id}")
+    return results[0]
 
 
 def _model_states_by_asset(
@@ -191,6 +206,10 @@ class Models(BaseResource):
 
         Returns:
             An AlertState object.
+
+        Raises:
+            NoResultsError: If the API returns no state for the model.
+            AtonixError: If the request fails.
         """
         return self._run(_model_state(model_id))
 
@@ -229,6 +248,10 @@ class Models(BaseResource):
 
         Returns:
             ModelConfiguration or ExternalModelConfiguration.
+
+        Raises:
+            NoResultsError: If the API returns no configuration for the model.
+            AtonixError: If the request fails.
         """
         return self._run(_model_config(model_id))
 
@@ -367,6 +390,10 @@ class AsyncModels(AsyncBaseResource):
 
         Returns:
             An AlertState object.
+
+        Raises:
+            NoResultsError: If the API returns no state for the model.
+            AtonixError: If the request fails.
         """
         return await self._run(_model_state(model_id))
 
@@ -405,6 +432,10 @@ class AsyncModels(AsyncBaseResource):
 
         Returns:
             ModelConfiguration or ExternalModelConfiguration.
+
+        Raises:
+            NoResultsError: If the API returns no configuration for the model.
+            AtonixError: If the request fails.
         """
         return await self._run(_model_config(model_id))
 

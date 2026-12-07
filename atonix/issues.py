@@ -65,7 +65,10 @@ def _create_issue(issue: IssueCreate) -> Op[Issue]:
 
 def _patch_issue(issue_id: str, patch: IssuePatch) -> Op[Issue]:
     logger.debug("Patching issue %s", issue_id)
-    data = yield from call("PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(by_alias=True, exclude_none=True))
+    # The patch sets fields to fixed values, so applying it twice is harmless.
+    data = yield from call(
+        "PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(by_alias=True, exclude_none=True), idempotent=True
+    )
     return _first_result(Issue, data, f"No result returned when patching issue {issue_id}")
 
 
@@ -101,7 +104,8 @@ def _create_discussion_entry(issue_id: str, entry: IssueDiscussionEntryCreate) -
 
 def _set_cause_types(issue_id: str, cause_types: list[str]) -> Op[None]:
     logger.debug("Setting cause types on issue %s: %s", issue_id, cause_types)
-    yield from call("PATCH", f"/v1/issues/{issue_id}/issuecausetypes", json=list(cause_types))
+    # The call replaces the whole list with the same values each time, so repeating it is harmless.
+    yield from call("PATCH", f"/v1/issues/{issue_id}/issuecausetypes", json=list(cause_types), idempotent=True)
 
 
 def _discussion_entries(issue_id: str, skip: int, take: int) -> Pager[IssueDiscussionEntryDetails]:
@@ -154,6 +158,10 @@ class Issues(BaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return self._run(_issue(issue_id))
 
@@ -190,6 +198,9 @@ class Issues(BaseResource):
             issue_id: The unique identifier (GUID) of the issue.
             cause_types: Cause type descriptions, as they appear in ``Issue.issue_cause_type_descs``.
                 An empty list removes every cause type from the issue.
+
+        Raises:
+            AtonixError: If the request fails.
         """
         self._run(_set_cause_types(issue_id, cause_types))
 
@@ -316,6 +327,10 @@ class AsyncIssues(AsyncBaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return await self._run(_issue(issue_id))
 
@@ -352,6 +367,9 @@ class AsyncIssues(AsyncBaseResource):
             issue_id: The unique identifier (GUID) of the issue.
             cause_types: Cause type descriptions, as they appear in ``Issue.issue_cause_type_descs``.
                 An empty list removes every cause type from the issue.
+
+        Raises:
+            AtonixError: If the request fails.
         """
         await self._run(_set_cause_types(issue_id, cause_types))
 
