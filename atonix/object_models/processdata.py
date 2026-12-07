@@ -37,8 +37,12 @@ class Tag(BaseAtonixModel):
 
 class TagData(BaseAtonixModel):
     """
-    Internal model for parsing Atonix query responses.
-    Wraps the series with status info.
+    One tag's time series, as returned by a process data read or passed to a write.
+
+    A read reports success per tag: ``http_code`` and ``error`` describe this tag's result.
+    A tag that failed (for example an unknown tag ID or a permissions problem) comes back
+    with a non-2xx ``http_code`` and no data. Check ``ok`` before using the series, or pass
+    ``raise_on_tag_error=True`` to ``get_data_for_range`` to raise ``TagDataError`` instead.
     """
 
     tag_id: str = Field(alias="TagId")
@@ -49,6 +53,11 @@ class TagData(BaseAtonixModel):
     )
     values: list[float] | None = Field(default=None, alias="Values", validation_alias=AliasPath("Data", "Values"))
     statuses: list[int] | None = Field(default=None, alias="Statuses", validation_alias=AliasPath("Data", "Statuses"))
+
+    @property
+    def ok(self) -> bool:
+        """True unless the API reported a non-2xx ``http_code`` for this tag. A missing code counts as success."""
+        return self.http_code is None or 200 <= self.http_code < 300
 
 
 class TagRecord(BaseAtonixModel):

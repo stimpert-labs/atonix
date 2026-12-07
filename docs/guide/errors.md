@@ -16,6 +16,7 @@ same way as an HTTP status, so a 404 or 429 in the body raises `NotFoundError` o
 | [`APIError`][atonix.APIError]                             | Other non-success responses and network failures                |
 | [`UnexpectedResponseError`][atonix.UnexpectedResponseError] | A success response whose content isn't what the endpoint returns. An `APIError` |
 | [`QuerySizeError`][atonix.QuerySizeError]                 | A process data read over the point limit with `chunk=False`     |
+| [`TagDataError`][atonix.TagDataError]                     | A process data read where some tags failed, with `raise_on_tag_error=True` ([details](process-data.md#per-tag-errors)). An `APIError` |
 
 ```python
 from atonix import AtonixError, NotFoundError

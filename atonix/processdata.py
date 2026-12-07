@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from atonix._datetime import as_utc, to_wire
 from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _parse_api_response, call, collect, single
-from atonix.exceptions import NoResultsError, QuerySizeError, UnexpectedResponseError
+from atonix.exceptions import NoResultsError, QuerySizeError, TagDataError, UnexpectedResponseError
 from atonix.object_models.processdata import Archive, Server, Tag, TagData, TagRecord
 
 if TYPE_CHECKING:
@@ -123,10 +123,6 @@ def _plan_read_chunks(
     ]
 
 
-def _is_error_code(http_code: int | None) -> bool:
-    return http_code is not None and not 200 <= http_code < 300
-
-
 def _merge_tag_results(tag_ids: list[str], chunk_results: list[list[TagData]]) -> list[TagData]:
     """Reassemble per-chunk TagData results into one TagData per tag.
 
@@ -142,7 +138,7 @@ def _merge_tag_results(tag_ids: list[str], chunk_results: list[list[TagData]]) -
             if existing is None:
                 merged[res.tag_id] = res.model_copy(deep=True)
                 continue
-            if _is_error_code(res.http_code) and not _is_error_code(existing.http_code):
+            if not res.ok and existing.ok:
                 existing.http_code = res.http_code
                 existing.error = res.error
             if not res.timestamps:
@@ -213,7 +209,7 @@ def _parse_query_response(response_data: Any) -> list[TagData]:
             logger.debug("tag_res: %s", tag_res)
         else:
             logger.debug("tag_res summary: %s", _summarize_tag_result(tag_res))
-        if _is_error_code(tag_res.http_code):
+        if not tag_res.ok:
             logger.error("Failed to retrieve data for tag %s: Code %d", tag_res.tag_id, tag_res.http_code)
 
     return response.results
@@ -296,7 +292,29 @@ def _archive_interval(server_id: str, archive: str | Archive, cache: _ArchiveCac
     return server_archives[key]
 
 
+def _raise_on_tag_errors(results: list[TagData]) -> list[TagData]:
+    """Return ``results`` unchanged, or raise ``TagDataError`` listing every tag the API reported as failed."""
+    failures = [r for r in results if not r.ok]
+    if failures:
+        raise TagDataError(failures, results)
+    return results
+
+
 def _data_for_range(
+    server_id: str,
+    start_time: datetime,
+    end_time: datetime,
+    tag_ids: list[str],
+    archive: str | Archive,
+    chunk: bool,
+    archive_cache: _ArchiveCache,
+    raise_on_tag_error: bool = False,
+) -> Op[list[TagData]]:
+    results = yield from _read_range(server_id, start_time, end_time, tag_ids, archive, chunk, archive_cache)
+    return _raise_on_tag_errors(results) if raise_on_tag_error else results
+
+
+def _read_range(
     server_id: str,
     start_time: datetime,
     end_time: datetime,
@@ -469,6 +487,7 @@ class ProcessData(BaseResource):
         tag_ids: list[str],
         archive: str | Archive,
         chunk: bool = True,
+        raise_on_tag_error: bool = False,
     ) -> list[TagData]:
         """
         Retrieve time-series data for a set of tags over a date range.
@@ -489,6 +508,10 @@ class ProcessData(BaseResource):
             archive: Archive name to query (e.g., '1min', 'raw'), or an ``Archive`` object.
             chunk: When True (default), split oversized queries automatically. When False,
                 raise ``QuerySizeError`` instead.
+            raise_on_tag_error: The API reports success per tag. By default a failed tag is
+                logged and returned with its non-2xx ``http_code`` and ``error`` and no data
+                (check ``TagData.ok``). When True, raise ``TagDataError`` listing every failed tag
+                instead.
 
         Returns:
             A list of TagData objects, one per tag requested.
@@ -497,9 +520,15 @@ class ProcessData(BaseResource):
             ValueError: If ``start_time`` is after ``end_time``.
             NoResultsError: If the server has no archive named ``archive``.
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
+            TagDataError: If ``raise_on_tag_error`` is True and any tag failed. Its ``results``
+                still holds every tag's data.
             AtonixError: If a request fails or returns an unexpected response.
         """
-        return self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache))
+        return self._run(
+            _data_for_range(
+                server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache, raise_on_tag_error
+            )
+        )
 
     def get_adjacent_record(
         self,
@@ -638,6 +667,7 @@ class AsyncProcessData(AsyncBaseResource):
         tag_ids: list[str],
         archive: str | Archive,
         chunk: bool = True,
+        raise_on_tag_error: bool = False,
     ) -> list[TagData]:
         """
         Retrieve time-series data for a set of tags over a date range.
@@ -658,6 +688,10 @@ class AsyncProcessData(AsyncBaseResource):
             archive: Archive name to query (e.g., '1min', 'raw'), or an ``Archive`` object.
             chunk: When True (default), split oversized queries automatically. When False,
                 raise ``QuerySizeError`` instead.
+            raise_on_tag_error: The API reports success per tag. By default a failed tag is
+                logged and returned with its non-2xx ``http_code`` and ``error`` and no data
+                (check ``TagData.ok``). When True, raise ``TagDataError`` listing every failed tag
+                instead.
 
         Returns:
             A list of TagData objects, one per tag requested.
@@ -666,10 +700,14 @@ class AsyncProcessData(AsyncBaseResource):
             ValueError: If ``start_time`` is after ``end_time``.
             NoResultsError: If the server has no archive named ``archive``.
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
+            TagDataError: If ``raise_on_tag_error`` is True and any tag failed. Its ``results``
+                still holds every tag's data.
             AtonixError: If a request fails or returns an unexpected response.
         """
         return await self._run(
-            _data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache)
+            _data_for_range(
+                server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache, raise_on_tag_error
+            )
         )
 
     async def get_adjacent_record(
