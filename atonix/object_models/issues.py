@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import Field
 
-from atonix.object_models.common import BaseAtonixModel
+from atonix.object_models.common import BaseAtonixModel, RequestDatetime
 
 
 class BareIssue(BaseAtonixModel):
@@ -57,7 +57,7 @@ class IssueCreate(BaseAtonixModel):
     full_summary: str | None = Field(default=None, alias="FullSummary")
     priority: str | None = Field(default=None, alias="Priority")
     resolution_status: str | None = Field(default=None, alias="ResolutionStatus")
-    resolve_by_date: datetime | None = Field(default=None, alias="ResolveByDate")
+    resolve_by_date: RequestDatetime | None = Field(default=None, alias="ResolveByDate")
     scorecard: bool | None = Field(default=None, alias="Scorecard")
     short_summary: str | None = Field(default=None, alias="ShortSummary")
 
@@ -69,7 +69,7 @@ class IssuePatch(BaseAtonixModel):
     short_summary: str | None = Field(default=None, alias="ShortSummary")
     full_summary: str | None = Field(default=None, alias="FullSummary")
     priority: str | None = Field(default=None, alias="Priority")
-    resolve_by_date: datetime | None = Field(default=None, alias="ResolveByDate")
+    resolve_by_date: RequestDatetime | None = Field(default=None, alias="ResolveByDate")
     scorecard: bool | None = Field(default=None, alias="Scorecard")
     resolution_status: str | None = Field(default=None, alias="ResolutionStatus")
     changed_by: str | None = Field(default=None, alias="ChangedBy")

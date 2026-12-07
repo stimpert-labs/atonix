@@ -456,9 +456,9 @@ class TestGetDataForRangeEdgeCases:
 
         assert route.call_count == 2
         payloads = [json.loads(c.request.content) for c in route.calls]
-        assert payloads[0]["Start"] == start.isoformat()
+        assert payloads[0]["Start"] == "2024-01-01T00:00:00.000Z"
         assert payloads[0]["End"] == payloads[1]["Start"]
-        assert payloads[1]["End"] == end.isoformat()
+        assert datetime.fromisoformat(payloads[1]["End"]) == end
 
         assert len(result) == 1
         boundary = datetime.fromisoformat(payloads[0]["End"])

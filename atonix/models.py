@@ -7,13 +7,13 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
+from atonix._datetime import to_wire
 from atonix.base import (
     AsyncBaseResource,
     BaseResource,
     Op,
     Pager,
     _parse_api_response,
-    _to_utc_ms_str,
     call,
     collect,
     single,
@@ -54,9 +54,9 @@ def _model_actions(
 ) -> Pager[Action]:
     params: dict[str, Any] = {}
     if changed_after:
-        params["changedAfter"] = _to_utc_ms_str(changed_after)
+        params["changedAfter"] = to_wire(changed_after)
     if changed_before:
-        params["changedBefore"] = _to_utc_ms_str(changed_before)
+        params["changedBefore"] = to_wire(changed_before)
     return Pager(f"/v1/models/{model_id}/actions", Action, params=params, skip=skip, take=take)
 
 
@@ -95,8 +95,8 @@ def _model_actions_by_asset(
 ) -> Pager[Action]:
     params = {
         "assetId": asset_id,
-        "changedAfter": _to_utc_ms_str(changed_after),
-        "changedBefore": _to_utc_ms_str(changed_before),
+        "changedAfter": to_wire(changed_after),
+        "changedBefore": to_wire(changed_before),
     }
     if favorite:
         params["favorite"] = "true"
