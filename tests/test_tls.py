@@ -26,7 +26,9 @@ NO_ENV = {"trust_env": False}
 
 def _ssl_context_of(client) -> ssl.SSLContext:
     """The SSL context the client's transport will actually use."""
-    return client._client._transport._pool._ssl_context
+    ctx = client._client._transport._pool._ssl_context
+    assert isinstance(ctx, ssl.SSLContext)
+    return ctx
 
 
 @pytest.fixture

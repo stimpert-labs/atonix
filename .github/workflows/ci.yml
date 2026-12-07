@@ -34,7 +34,7 @@ jobs:
         run: uv run ruff format --check .
 
   type-check:
-    name: Type check (ty, mypy)
+    name: Type check (ty)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -45,8 +45,6 @@ jobs:
         run: uv sync --group dev --locked
       - name: ty check
         run: uv run ty check
-      - name: mypy (package only)
-        run: uv run mypy atonix
 
   docs:
     name: Docs build (MkDocs)
