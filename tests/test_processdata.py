@@ -740,8 +740,10 @@ class TestGetAdjacentRecord:
     def test_invalid_mode_raises_without_request(self, mock_client):
         with respx.mock(assert_all_called=False) as router:
             route = router.post(self.URL)
+            pd_api = ProcessData(mock_client)
             with pytest.raises(ValueError, match="mode must be 'previous' or 'next'"):
-                ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "1min", mode="last")
+                # A bad mode is a type error too; this checks the runtime guard for untyped callers.
+                pd_api.get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "1min", mode="last")  # ty: ignore[invalid-argument-type]
             assert not route.called
 
     @respx.mock
