@@ -35,7 +35,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
    uv sync
    ```
 
-This will install all runtime dependencies plus development tools (pytest, mypy, ruff, etc.).
+This will install all runtime dependencies plus development tools (pytest, ty, ruff, etc.).
 
 ---
 
@@ -84,13 +84,19 @@ uv run pre-commit run --all-files
 
 ## Type Checking
 
-We use [mypy](https://mypy.readthedocs.io/) for static type checking.
+We use [ty](https://docs.astral.sh/ty/) for static type checking. It checks the package plus
+`tests/`, `examples/` and `scripts/` (configured under `[tool.ty]` in `pyproject.toml`), and it
+checks every function body, annotated or not.
 
 Run type checks:
 
 ```bash
-uv run mypy atonix
+uv run ty check
 ```
+
+ty understands most Pydantic behavior (aliases, `populate_by_name`), but not `AliasChoices` or
+`AliasPath` aliases in constructor calls. To build a model from an API-shaped payload in tests, use
+`Model.model_validate({...})` rather than `Model(**payload)` or alias keyword arguments.
 
 **Requirements**:
 - All public APIs must have type hints
@@ -252,7 +258,7 @@ Maintainers with write access may push branches directly to this repository inst
 
 1. **Tests pass**: `uv run pytest tests/`
 2. **Linting passes**: `uv run ruff check .`
-3. **Type checking passes**: `uv run mypy atonix`
+3. **Type checking passes**: `uv run ty check`
 4. **Coverage maintained**: Aim for no decrease in coverage
 
 ### PR Guidelines

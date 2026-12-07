@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 include = ["atonix*"]
 
 [tool.setuptools.package-data]
-# PEP 561: ship type information to downstream mypy/pyright users.
+# PEP 561: ship type information to downstream type checkers (mypy, pyright, ty).
 atonix = ["py.typed"]
 
 [project]
@@ -73,12 +73,13 @@ markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
 ]
 
-[tool.mypy]
-python_version = "3.11"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
+[tool.ty.src]
+# Check the library plus everything that exercises it: ty checks every function body,
+# annotated or not, so tests and examples get real coverage too.
+include = ["atonix", "tests", "examples", "scripts"]
+
+[tool.ty.terminal]
+error-on-warning = true
 
 [dependency-groups]
 dev = [
@@ -87,7 +88,6 @@ dev = [
     "mkdocs>=1.6.1,<2",
     "mkdocs-material>=9.7.7",
     "mkdocstrings[python]>=1.0.6",
-    "mypy>=1.13.0",
     "pip-audit>=2.7.3",
     "pre-commit>=4.0.0",
     "pytest>=9.0.3",
@@ -95,4 +95,5 @@ dev = [
     "respx>=0.21.0",
     "ruff>=0.14.13",
     "twine>=5.1.0",
+    "ty>=1.2.0",
 ]

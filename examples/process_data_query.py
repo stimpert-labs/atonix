@@ -29,7 +29,8 @@ def main():
         logger.info("Initializing Atonix client...")
         client = AtonixClient()
 
-        if not os.getenv("SERVER_ID"):
+        server_id = os.getenv("SERVER_ID")
+        if not server_id:
             logger.info("SERVER_ID environment variable not set. Fetching available servers...")
             # Example 1: List available servers
             servers = list(client.process_data.get_servers())
@@ -41,7 +42,7 @@ def main():
             # Use the first server
             server = servers[0]
         else:
-            server = Server(server_id=os.getenv("SERVER_ID"), name="testing", asset_id="testing")
+            server = Server(server_id=server_id, name="testing", asset_id="testing")
 
         logger.info(f"Using server: {server.name} (ID: {server.server_id})")
 
@@ -76,7 +77,7 @@ def main():
         # Example 5: Query time-series data
         # Select a few tags to query
         selected_tags = tags[:3]  # First 3 tags
-        tag_ids = [tag.tag_id for tag in selected_tags]
+        tag_ids = [tag.tag_id for tag in selected_tags if tag.tag_id]
 
         # Define time range (last hour)
         end_time = datetime.now(UTC)
@@ -99,16 +100,16 @@ def main():
         for tag_data in data:
             # Find the corresponding tag name
             tag_name = next((t.name for t in selected_tags if t.tag_id == tag_data.tag_id), "Unknown")
-            logger.info(f"  {tag_name}: {len(tag_data.values)} data points")
+            logger.info(f"  {tag_name}: {len(tag_data.values or [])} data points")
 
             # Show first and last values
-            if tag_data.values:
+            if tag_data.values and tag_data.timestamps:
                 logger.info(f"    First value: {tag_data.values[0]} at {tag_data.timestamps[0]}")
                 logger.info(f"    Last value: {tag_data.values[-1]} at {tag_data.timestamps[-1]}")
 
         # Example 5: Get tag details
-        if tags:
-            first_tag = tags[0]
+        first_tag = tags[0]
+        if first_tag.tag_id:
             logger.info(f"Getting detailed information for tag '{first_tag.name}'...")
             first_tag = client.process_data.get_tag_details(first_tag.tag_id)
             logger.info(f"  Source: {first_tag.source}")
