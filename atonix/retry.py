@@ -117,5 +117,5 @@ class RetryPolicy:
             retry_after = _parse_retry_after(response.headers.get("Retry-After"))
             if retry_after is not None:
                 return min(retry_after, self.max_retry_after)
-        delay = min(self.max_backoff, self.backoff_factor * 2 ** (attempt - 1))
+        delay = min(self.max_backoff, self.backoff_factor * 2.0 ** (attempt - 1))
         return random.uniform(0, delay) if self.jitter else delay  # noqa: S311  # jitter, not crypto
