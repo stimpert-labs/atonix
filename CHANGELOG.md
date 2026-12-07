@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NoResultsError` (a `NotFoundError`) for a single-item lookup that comes back empty, and
   `UnexpectedResponseError` (an `APIError`) for a success response with the wrong content. Both
   also subclass `ValueError` for backward compatibility. (#14)
+- `ProcessData.get_data_for_range` (sync and async) accepts an `Archive` object as `archive`, as
+  well as an archive name. An `Archive` carries its interval, so no lookup is needed. (#25)
 
 ### Changed
 - CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
@@ -42,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     was `APIError`, which is still caught.
 
   As a result, `get_model(strict=True)` now raises only `AtonixError`, as documented.
+- `get_data_for_range` caches archive intervals per server on the client. The first read from a
+  server fetches its archive list; later reads from that server, for any of its archives, skip
+  the lookup, so bulk reads send half as many requests. An archive name missing from the cache
+  triggers a fresh lookup before `NoResultsError` is raised. (#25)
 
 ### Fixed
 - `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised

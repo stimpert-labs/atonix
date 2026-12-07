@@ -76,6 +76,19 @@ servers, tags, and time-series reads and writes.
         print(series.tag_id, len(series.values))
     ```
 
+### Archive lookups
+
+A read needs the archive's interval to size the query, so the first read from a server looks up
+that server's archives. The result is cached on the client, and later reads from the same server
+don't repeat the lookup, whichever archive they use. If you already have an
+[`Archive`][atonix.object_models.processdata.Archive] from `get_archives`, pass it instead of a
+name to skip the lookup altogether:
+
+```python
+archives = {a.name: a for a in client.process_data.get_archives(server.server_id)}
+results = client.process_data.get_data_for_range(server.server_id, start, end, tag_ids, archive=archives["1min"])
+```
+
 ### Large reads
 
 The API caps a single query at 250,000 tag × timestamp points. Bigger reads are split

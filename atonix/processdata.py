@@ -7,12 +7,15 @@ import math
 import os
 from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from atonix._datetime import as_utc, to_wire
-from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _parse_api_response, call, find, single
+from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _parse_api_response, call, collect, single
 from atonix.exceptions import NoResultsError, QuerySizeError, UnexpectedResponseError
 from atonix.object_models.processdata import Archive, Server, Tag, TagData
+
+if TYPE_CHECKING:
+    from atonix.client import AsyncAtonixClient, AtonixClient
 
 logger = logging.getLogger(__name__)
 
@@ -269,8 +272,38 @@ def _archives(server_id: str) -> Pager[Archive]:
     return Pager(f"/v1/processdata/servers/{server_id}/archives", Archive, take=50)
 
 
+_ArchiveCache = dict[str, dict[str, int]]
+"""Archive intervals already looked up: ``{server_id: {archive_name_lower: interval_seconds}}``."""
+
+
+def _archive_interval(server_id: str, archive: str | Archive, cache: _ArchiveCache) -> Op[int]:
+    """Operation returning an archive's interval in seconds, fetching the server's archives only on a cache miss.
+
+    An ``Archive`` object carries its own interval, so it never needs a request. On a miss the
+    server's whole archive list is fetched and cached, so later reads of any archive on that
+    server are free. Archive intervals are fixed in practice, so entries never expire; a miss
+    for an unknown name re-fetches in case the archive was added since.
+    """
+    if isinstance(archive, Archive):
+        return archive.interval
+    key = archive.lower()
+    server_archives = cache.get(server_id)
+    if server_archives is None or key not in server_archives:
+        server_archives = {a.name.lower(): a.interval for a in (yield from collect(_archives(server_id)))}
+        cache[server_id] = server_archives
+    if key not in server_archives:
+        raise NoResultsError(f"Archive `{archive}` not found on server: {server_id}")
+    return server_archives[key]
+
+
 def _data_for_range(
-    server_id: str, start_time: datetime, end_time: datetime, tag_ids: list[str], archive: str, chunk: bool
+    server_id: str,
+    start_time: datetime,
+    end_time: datetime,
+    tag_ids: list[str],
+    archive: str | Archive,
+    chunk: bool,
+    archive_cache: _ArchiveCache,
 ) -> Op[list[TagData]]:
     # Normalize first so a naive and an aware bound compare (and chunk) as UTC.
     start_time, end_time = as_utc(start_time), as_utc(end_time)
@@ -280,21 +313,19 @@ def _data_for_range(
     logger.debug("Querying ProcessData range: %s to %s for %d tags", start_time, end_time, len(tag_ids))
 
     # The archive's interval is needed to size (and, if necessary, split) the query.
-    archive_info = yield from find(_archives(server_id), lambda a: a.name.lower() == archive.lower())
-    if not archive_info:
-        raise NoResultsError(f"Archive `{archive}` not found on server: {server_id}")
-    interval = archive_info.interval
+    interval = yield from _archive_interval(server_id, archive, archive_cache)
+    archive_name = archive.name if isinstance(archive, Archive) else archive
 
     # The query endpoint is a read sent as POST, so it is safe to retry (idempotent=True).
     if not _check_query_size(tag_ids, start_time, end_time, interval, chunk):
-        payload = _build_query_payload(server_id, start_time, end_time, tag_ids, archive)
+        payload = _build_query_payload(server_id, start_time, end_time, tag_ids, archive_name)
         return _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
 
     chunks = _plan_read_chunks(tag_ids, start_time, end_time, interval)
     logger.info("Query exceeds %d points; splitting into %d sub-queries", _READ_CHUNK_LIMIT, len(chunks))
     chunk_results = []
     for chunk_tags, chunk_start, chunk_end in chunks:
-        payload = _build_query_payload(server_id, chunk_start, chunk_end, chunk_tags, archive)
+        payload = _build_query_payload(server_id, chunk_start, chunk_end, chunk_tags, archive_name)
         chunk_results.append(
             _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
         )
@@ -328,6 +359,16 @@ def _write_tag_data(server_id: str, archive: str, data: list[TagData]) -> Op[Non
 
 class ProcessData(BaseResource):
     """Interface for the Atonix ProcessData (Time-Series) API."""
+
+    def __init__(self, client: AtonixClient):
+        """
+        Initialize the resource.
+
+        Args:
+            client: The AtonixClient instance to use for requests.
+        """
+        super().__init__(client)
+        self._archive_cache: _ArchiveCache = {}
 
     def get_servers(self, skip: int = 0, take: int = 50) -> Iterator[Server]:
         """
@@ -401,13 +442,16 @@ class ProcessData(BaseResource):
         start_time: datetime,
         end_time: datetime,
         tag_ids: list[str],
-        archive: str,
+        archive: str | Archive,
         chunk: bool = True,
     ) -> list[TagData]:
         """
         Retrieve time-series data for a set of tags over a date range.
 
-        Automatically calculates requirements for interval/sampling based on the archive.
+        The archive's interval is needed to size the query. It is looked up with
+        ``get_archives`` the first time an archive on a server is used and cached on this
+        resource after that, so repeated reads don't repeat the lookup. Pass an ``Archive``
+        object (from ``get_archives``) to skip the lookup entirely.
         Queries larger than ``_READ_CHUNK_LIMIT`` (250,000 tag x timestamp points) are split
         into sub-queries by tag group and, when a single tag exceeds the limit, by time window.
         Sub-queries run sequentially and the per-tag series are reassembled before returning.
@@ -417,7 +461,7 @@ class ProcessData(BaseResource):
             start_time: Start of the query window. A naive datetime is taken as UTC.
             end_time: End of the query window. A naive datetime is taken as UTC.
             tag_ids: List of tag GUIDs to retrieve data for.
-            archive: Archive name to query (e.g., '1min', 'raw').
+            archive: Archive name to query (e.g., '1min', 'raw'), or an ``Archive`` object.
             chunk: When True (default), split oversized queries automatically. When False,
                 raise ``QuerySizeError`` instead.
 
@@ -430,7 +474,7 @@ class ProcessData(BaseResource):
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
             AtonixError: If a request fails or returns an unexpected response.
         """
-        return self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk))
+        return self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache))
 
     def write_tag_data(self, server_id: str, archive: str, data: list[TagData]) -> None:
         """
@@ -452,6 +496,16 @@ class ProcessData(BaseResource):
 
 class AsyncProcessData(AsyncBaseResource):
     """Async interface for the Atonix ProcessData (Time-Series) API."""
+
+    def __init__(self, client: AsyncAtonixClient):
+        """
+        Initialize the async resource.
+
+        Args:
+            client: The AsyncAtonixClient instance to use for requests.
+        """
+        super().__init__(client)
+        self._archive_cache: _ArchiveCache = {}
 
     def get_servers(self, skip: int = 0, take: int = 50) -> AsyncIterator[Server]:
         """
@@ -525,13 +579,16 @@ class AsyncProcessData(AsyncBaseResource):
         start_time: datetime,
         end_time: datetime,
         tag_ids: list[str],
-        archive: str,
+        archive: str | Archive,
         chunk: bool = True,
     ) -> list[TagData]:
         """
         Retrieve time-series data for a set of tags over a date range.
 
-        Automatically calculates requirements for interval/sampling based on the archive.
+        The archive's interval is needed to size the query. It is looked up with
+        ``get_archives`` the first time an archive on a server is used and cached on this
+        resource after that, so repeated reads don't repeat the lookup. Pass an ``Archive``
+        object (from ``get_archives``) to skip the lookup entirely.
         Queries larger than ``_READ_CHUNK_LIMIT`` (250,000 tag x timestamp points) are split
         into sub-queries by tag group and, when a single tag exceeds the limit, by time window.
         Sub-queries run sequentially and the per-tag series are reassembled before returning.
@@ -541,7 +598,7 @@ class AsyncProcessData(AsyncBaseResource):
             start_time: Start of the query window. A naive datetime is taken as UTC.
             end_time: End of the query window. A naive datetime is taken as UTC.
             tag_ids: List of tag GUIDs to retrieve data for.
-            archive: Archive name to query (e.g., '1min', 'raw').
+            archive: Archive name to query (e.g., '1min', 'raw'), or an ``Archive`` object.
             chunk: When True (default), split oversized queries automatically. When False,
                 raise ``QuerySizeError`` instead.
 
@@ -554,7 +611,9 @@ class AsyncProcessData(AsyncBaseResource):
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
             AtonixError: If a request fails or returns an unexpected response.
         """
-        return await self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk))
+        return await self._run(
+            _data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache)
+        )
 
     async def write_tag_data(self, server_id: str, archive: str, data: list[TagData]) -> None:
         """
