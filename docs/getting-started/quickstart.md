@@ -77,5 +77,17 @@ The client has one attribute per API area:
 | `client.models`       | [`Models`][atonix.Models]               | [`AsyncModels`][atonix.AsyncModels]               | Model configuration, alert state, actions |
 | `client.process_data` | [`ProcessData`][atonix.ProcessData]     | [`AsyncProcessData`][atonix.AsyncProcessData]     | Servers, tags, time-series reads/writes   |
 
+## Dates and times
+
+Every `datetime` you pass, whether a `changed_after` filter, a process data window, write
+timestamps or an issue's `resolve_by_date`, is sent to the API in UTC with an explicit `Z` offset:
+
+- A timezone-aware datetime is converted to UTC.
+- A naive datetime (no `tzinfo`, e.g. `datetime(2025, 1, 1)` or `datetime.now()`) is **taken to
+  already be in UTC**, not in your machine's local time.
+
+Use aware datetimes (`datetime.now(timezone.utc)`, or a `ZoneInfo` for plant-local times) to avoid
+any ambiguity.
+
 Next, read [Sync or async?](../guide/sync-vs-async.md) to pick a client, or jump to the
 [user guide](../guide/assets.md) for examples.

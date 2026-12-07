@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import datetime, timedelta
 from typing import Any
 
+from atonix._datetime import as_utc, to_wire
 from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _parse_api_response, call, find, single
 from atonix.exceptions import NoResultsError, QuerySizeError, TagDataError, UnexpectedResponseError
 from atonix.object_models.processdata import Archive, Server, Tag, TagData
@@ -178,8 +179,8 @@ def _build_query_payload(
 ) -> dict[str, Any]:
     return {
         "ServerId": server_id,
-        "Start": start_time.isoformat(),
-        "End": end_time.isoformat(),
+        "Start": to_wire(start_time),
+        "End": to_wire(end_time),
         "Archive": archive,
         "TagIds": tag_ids,
     }
@@ -230,7 +231,7 @@ def _iter_tag_chunks(data: list[TagData]) -> Iterable[tuple[dict[str, Any], int]
             entry = {
                 "TagId": series.tag_id,
                 "Data": {
-                    "Timestamps": [t.isoformat() for t in chunk_timestamps],
+                    "Timestamps": [to_wire(t) for t in chunk_timestamps],
                     "Values": chunk_values,
                     "Statuses": chunk_statuses,
                 },
@@ -250,9 +251,9 @@ def _tags_list(
 ) -> Pager[Tag]:
     params: dict[str, Any] = {}
     if changed_after:
-        params["changedAfter"] = changed_after.isoformat()
+        params["changedAfter"] = to_wire(changed_after)
     if changed_before:
-        params["changedBefore"] = changed_before.isoformat()
+        params["changedBefore"] = to_wire(changed_before)
     return Pager(f"/v1/processdata/servers/{server_id}/tags", Tag, params=params, skip=skip, take=take)
 
 
@@ -288,6 +289,8 @@ def _data_for_range(
 def _read_range(
     server_id: str, start_time: datetime, end_time: datetime, tag_ids: list[str], archive: str, chunk: bool
 ) -> Op[list[TagData]]:
+    # Normalize first so a naive and an aware bound compare (and chunk) as UTC.
+    start_time, end_time = as_utc(start_time), as_utc(end_time)
     if not _validate_time_range(start_time, end_time):
         raise ValueError("Start time must be before end time")
 
@@ -429,8 +432,8 @@ class ProcessData(BaseResource):
 
         Args:
             server_id: The unique identifier (GUID) of the historian server.
-            start_time: Start of the query window (UTC).
-            end_time: End of the query window (UTC).
+            start_time: Start of the query window. A naive datetime is taken as UTC.
+            end_time: End of the query window. A naive datetime is taken as UTC.
             tag_ids: List of tag GUIDs to retrieve data for.
             archive: Archive name to query (e.g., '1min', 'raw').
             chunk: When True (default), split oversized queries automatically. When False,
@@ -560,8 +563,8 @@ class AsyncProcessData(AsyncBaseResource):
 
         Args:
             server_id: The unique identifier (GUID) of the historian server.
-            start_time: Start of the query window (UTC).
-            end_time: End of the query window (UTC).
+            start_time: Start of the query window. A naive datetime is taken as UTC.
+            end_time: End of the query window. A naive datetime is taken as UTC.
             tag_ids: List of tag GUIDs to retrieve data for.
             archive: Archive name to query (e.g., '1min', 'raw').
             chunk: When True (default), split oversized queries automatically. When False,
