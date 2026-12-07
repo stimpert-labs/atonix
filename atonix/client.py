@@ -32,6 +32,7 @@ from atonix.exceptions import (
 from atonix.issues import AsyncIssues, Issues
 from atonix.models import AsyncModels, Models
 from atonix.processdata import AsyncProcessData, ProcessData
+from atonix.retry import RetryPolicy
 
 
 class AtonixEnvironment(str, Enum):  # noqa: UP042  # StrEnum would change str() output
@@ -372,6 +373,20 @@ def _build_client_kwargs(
     return kwargs
 
 
+def _resolve_retry_policy(retry: RetryPolicy | None, max_retries: int | None) -> RetryPolicy:
+    """Pick the client's retry policy from ``retry`` or the older ``max_retries`` alias."""
+    if retry is not None:
+        if max_retries is not None:
+            raise ValueError("Pass retry= or max_retries=, not both; set RetryPolicy(max_attempts=...) instead")
+        return retry
+    if max_retries is None:
+        return RetryPolicy()
+    if max_retries < 0:
+        raise ValueError("max_retries must be >= 0")
+    # max_retries has always counted total attempts, with 0 and 1 both meaning "no retries".
+    return RetryPolicy(max_attempts=max(1, max_retries))
+
+
 class _BaseAtonixClient:
     """Shared credential resolution and request handling for Atonix clients."""
 
@@ -382,13 +397,14 @@ class _BaseAtonixClient:
         private_key_password: str | None = None,
         environment: AtonixEnvironment | str | None = None,
         timeout: float = 30.0,
-        max_retries: int = 3,
+        max_retries: int | None = None,
         allow_insecure: bool = False,
         verify: ssl.SSLContext | str | bool = True,
         cert: CertTypes | None = None,
         proxy: str | httpx.URL | httpx.Proxy | None = None,
         headers: dict[str, str] | None = None,
         httpx_kwargs: dict[str, Any] | None = None,
+        retry: RetryPolicy | None = None,
     ):
         api_key = api_key or os.environ.get("ATONIX_API_KEY")
         if not api_key:
@@ -414,10 +430,7 @@ class _BaseAtonixClient:
         self._base_url = _resolve_base_url(environment)
         _validate_base_url(self._base_url, allow_insecure)
 
-        if max_retries < 0:
-            raise ValueError("max_retries must be >= 0")
-
-        self._max_retries = max_retries
+        self._retry = _resolve_retry_policy(retry, max_retries)
         self._auth = Auth(api_key, private_key)
         self._verify = _build_verify(verify, cert)
         self._client_kwargs = _build_client_kwargs(timeout, self._verify, proxy, headers, httpx_kwargs)
@@ -450,9 +463,26 @@ class _BaseAtonixClient:
         return url, clean_params, request_headers, content
 
     @property
-    def _attempts(self) -> int:
-        """Total attempts per request. Always at least one, even when ``max_retries`` is 0."""
-        return max(1, self._max_retries)
+    def retry(self) -> RetryPolicy:
+        """The retry policy this client uses."""
+        return self._retry
+
+    def _retry_delay(
+        self, attempt: int, method: str, response: httpx.Response | None = None, error: Exception | None = None
+    ) -> float | None:
+        """Return the seconds to wait before retrying a failed attempt, or ``None`` to stop and raise."""
+        if not self._retry.should_retry(attempt, method.upper(), response=response, error=error):
+            return None
+        delay = self._retry.get_delay(attempt, response=response)
+        reason = f"HTTP {response.status_code}" if response is not None else f"request error: {error}"
+        logger.warning(
+            "Request failed (%s). Retrying in %.2fs... (Attempt %d/%d)",
+            reason,
+            delay,
+            attempt,
+            self._retry.max_attempts,
+        )
+        return delay
 
     def _handle_response(self, response: httpx.Response, cause: BaseException | None = None) -> Any:
         """Maps HTTP status codes to Atonix exceptions."""
@@ -532,13 +562,14 @@ class AtonixClient(_BaseAtonixClient):
         private_key_password: str | None = None,
         environment: AtonixEnvironment | str | None = None,
         timeout: float = 30.0,
-        max_retries: int = 3,
+        max_retries: int | None = None,
         allow_insecure: bool = False,
         verify: ssl.SSLContext | str | bool = True,
         cert: CertTypes | None = None,
         proxy: str | httpx.URL | httpx.Proxy | None = None,
         headers: dict[str, str] | None = None,
         httpx_kwargs: dict[str, Any] | None = None,
+        retry: RetryPolicy | None = None,
     ):
         """
         Initialize the Atonix Client.
@@ -552,8 +583,9 @@ class AtonixClient(_BaseAtonixClient):
                 ``https://`` string. A trailing slash is ignored; a path prefix is kept.
                 Defaults to the ATONIX_ENVIRONMENT env var, then ``AtonixEnvironment.US``.
             timeout: Request timeout in seconds.
-            max_retries: Maximum attempts per request for transient errors (429, 5xx, network).
-                ``0`` or ``1`` disables retries; every request is always attempted at least once.
+            max_retries: Shorthand for ``retry=RetryPolicy(max_attempts=max_retries)``: total
+                attempts per request, so ``0`` or ``1`` disables retries. Kept for backward
+                compatibility; prefer ``retry``. Can't be combined with ``retry``.
             allow_insecure: Permit a plain ``http://`` custom environment URL. Only
                 intended for local testing; credentials are sent unencrypted.
             verify: TLS server verification. ``True`` (default) uses the certifi CA bundle
@@ -572,6 +604,9 @@ class AtonixClient(_BaseAtonixClient):
             httpx_kwargs: Any other ``httpx.Client`` arguments, passed through as-is (for example
                 ``limits``, ``http2``, ``event_hooks``, ``mounts``, ``transport``, or
                 ``trust_env=False`` to ignore proxy and CA settings from the environment).
+            retry: How failed requests are retried. Defaults to ``RetryPolicy()``: 429, 5xx and
+                network errors, up to 3 attempts, with jittered exponential backoff and
+                ``Retry-After`` respected. ``RetryPolicy.disabled()`` turns retries off.
         """
         super().__init__(
             api_key,
@@ -586,6 +621,7 @@ class AtonixClient(_BaseAtonixClient):
             proxy=proxy,
             headers=headers,
             httpx_kwargs=httpx_kwargs,
+            retry=retry,
         )
         self._client = httpx.Client(**self._client_kwargs)
 
@@ -623,8 +659,9 @@ class AtonixClient(_BaseAtonixClient):
         json_body = kwargs.pop("json", None)
         extra_headers = kwargs.pop("headers", None)
 
-        attempts = self._attempts
-        for attempt in range(1, attempts + 1):
+        attempt = 0
+        while True:
+            attempt += 1
             # Sign per attempt: the signature embeds a timestamp, so a retry after
             # backoff must not reuse the first attempt's headers.
             url, clean_params, headers, content = self._prepare_request(
@@ -643,24 +680,14 @@ class AtonixClient(_BaseAtonixClient):
                 response.raise_for_status()
                 return self._handle_response(response)
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in [429, 500, 502, 503, 504] and attempt < attempts:
-                    wait_time = 2 ** (attempt - 1)
-                    logger.warning(
-                        "Request failed with %d. Retrying in %ds... (Attempt %d/%d)",
-                        e.response.status_code,
-                        wait_time,
-                        attempt,
-                        attempts,
-                    )
-                    time.sleep(wait_time)
-                    continue
-                return self._handle_response(e.response, cause=e)
+                delay = self._retry_delay(attempt, method, response=e.response)
+                if delay is None:
+                    return self._handle_response(e.response, cause=e)
             except httpx.RequestError as e:
-                if attempt < attempts:
-                    logger.warning("Request error: %s. Retrying...", str(e))
-                    time.sleep(1)
-                    continue
-                raise APIError(f"Network error: {e!s}") from e
+                delay = self._retry_delay(attempt, method, error=e)
+                if delay is None:
+                    raise APIError(f"Network error: {e!s}") from e
+            time.sleep(delay)
 
     def get(self, endpoint: str, **kwargs) -> Any:
         """Perform a GET request."""
@@ -702,13 +729,14 @@ class AsyncAtonixClient(_BaseAtonixClient):
         private_key_password: str | None = None,
         environment: AtonixEnvironment | str | None = None,
         timeout: float = 30.0,
-        max_retries: int = 3,
+        max_retries: int | None = None,
         allow_insecure: bool = False,
         verify: ssl.SSLContext | str | bool = True,
         cert: CertTypes | None = None,
         proxy: str | httpx.URL | httpx.Proxy | None = None,
         headers: dict[str, str] | None = None,
         httpx_kwargs: dict[str, Any] | None = None,
+        retry: RetryPolicy | None = None,
     ):
         """
         Initialize the async Atonix Client.
@@ -722,8 +750,9 @@ class AsyncAtonixClient(_BaseAtonixClient):
                 ``https://`` string. A trailing slash is ignored; a path prefix is kept.
                 Defaults to the ATONIX_ENVIRONMENT env var, then ``AtonixEnvironment.US``.
             timeout: Request timeout in seconds.
-            max_retries: Maximum attempts per request for transient errors (429, 5xx, network).
-                ``0`` or ``1`` disables retries; every request is always attempted at least once.
+            max_retries: Shorthand for ``retry=RetryPolicy(max_attempts=max_retries)``: total
+                attempts per request, so ``0`` or ``1`` disables retries. Kept for backward
+                compatibility; prefer ``retry``. Can't be combined with ``retry``.
             allow_insecure: Permit a plain ``http://`` custom environment URL. Only
                 intended for local testing; credentials are sent unencrypted.
             verify: TLS server verification. ``True`` (default) uses the certifi CA bundle
@@ -742,6 +771,9 @@ class AsyncAtonixClient(_BaseAtonixClient):
             httpx_kwargs: Any other ``httpx.Client`` arguments, passed through as-is (for example
                 ``limits``, ``http2``, ``event_hooks``, ``mounts``, ``transport``, or
                 ``trust_env=False`` to ignore proxy and CA settings from the environment).
+            retry: How failed requests are retried. Defaults to ``RetryPolicy()``: 429, 5xx and
+                network errors, up to 3 attempts, with jittered exponential backoff and
+                ``Retry-After`` respected. ``RetryPolicy.disabled()`` turns retries off.
         """
         super().__init__(
             api_key,
@@ -756,6 +788,7 @@ class AsyncAtonixClient(_BaseAtonixClient):
             proxy=proxy,
             headers=headers,
             httpx_kwargs=httpx_kwargs,
+            retry=retry,
         )
         self._client = httpx.AsyncClient(**self._client_kwargs)
 
@@ -793,8 +826,9 @@ class AsyncAtonixClient(_BaseAtonixClient):
         json_body = kwargs.pop("json", None)
         extra_headers = kwargs.pop("headers", None)
 
-        attempts = self._attempts
-        for attempt in range(1, attempts + 1):
+        attempt = 0
+        while True:
+            attempt += 1
             # RSA signing is CPU-bound; run it in a worker thread so it doesn't block
             # the event loop under concurrent load. Sign per attempt: the signature
             # embeds a timestamp, so a retry after backoff must not reuse old headers.
@@ -814,24 +848,14 @@ class AsyncAtonixClient(_BaseAtonixClient):
                 response.raise_for_status()
                 return self._handle_response(response)
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in [429, 500, 502, 503, 504] and attempt < attempts:
-                    wait_time = 2 ** (attempt - 1)
-                    logger.warning(
-                        "Request failed with %d. Retrying in %ds... (Attempt %d/%d)",
-                        e.response.status_code,
-                        wait_time,
-                        attempt,
-                        attempts,
-                    )
-                    await asyncio.sleep(wait_time)
-                    continue
-                return self._handle_response(e.response, cause=e)
+                delay = self._retry_delay(attempt, method, response=e.response)
+                if delay is None:
+                    return self._handle_response(e.response, cause=e)
             except httpx.RequestError as e:
-                if attempt < attempts:
-                    logger.warning("Request error: %s. Retrying...", str(e))
-                    await asyncio.sleep(1)
-                    continue
-                raise APIError(f"Network error: {e!s}") from e
+                delay = self._retry_delay(attempt, method, error=e)
+                if delay is None:
+                    raise APIError(f"Network error: {e!s}") from e
+            await asyncio.sleep(delay)
 
     async def get(self, endpoint: str, **kwargs) -> Any:
         """Perform a GET request."""

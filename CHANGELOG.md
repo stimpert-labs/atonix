@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `RetryPolicy`, passed to `AtonixClient` / `AsyncAtonixClient` as `retry`, configures retries:
+  `max_attempts`, `backoff_factor`, `max_backoff`, `jitter`, `retry_statuses`,
+  `retry_network_errors`, `respect_retry_after` and `max_retry_after`. `RetryPolicy.disabled()`
+  turns retries off. Subclass it and override `should_retry` or `get_delay` for custom
+  behavior. The client's policy is available as `client.retry`. (#9)
+
+### Changed
+- Retry waits now use full jitter by default: a random time between 0 and the exponential
+  backoff (1s, 2s, ...), instead of exactly that backoff. (#9)
+- A 429 or 5xx response with a `Retry-After` header waits as long as the header says (capped at
+  60s) instead of the computed backoff. (#9)
+- Network errors are retried with the same backoff as error responses, instead of a fixed 1s. (#9)
+- `max_retries` is kept as a shorthand for `retry=RetryPolicy(max_attempts=max_retries)`, with the
+  same meaning as before (total attempts; `0` and `1` disable retries). Its default is now `None`
+  (use the default policy). Passing both `max_retries` and `retry` raises `ValueError`. (#9)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

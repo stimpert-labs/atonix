@@ -27,9 +27,44 @@ except AtonixError as e:
 
 ## Retries
 
-429 and 5xx responses are retried with backoff before an exception is raised. Set the number of
-attempts with `max_retries` on the client (default 3; `0` or `1` turns retries off). Every request is
-attempted at least once.
+By default, 429 and 5xx responses and network errors are retried before an exception is raised:
+up to 3 attempts in total, with exponential backoff and full jitter (a random wait between 0 and
+1s, then 0 and 2s, ...), so a fleet of clients that fail together don't retry in lockstep. When
+the server sends `Retry-After`, the client waits that long instead (at most 60s).
+
+Pass a [`RetryPolicy`][atonix.RetryPolicy] as `retry` to change this:
+
+```python
+from atonix import AtonixClient, RetryPolicy
+
+# More attempts, slower backoff, capped at 20s.
+client = AtonixClient(retry=RetryPolicy(max_attempts=5, backoff_factor=2, max_backoff=20))
+
+# No retries: every request is attempted exactly once.
+client = AtonixClient(retry=RetryPolicy.disabled())
+
+# Don't retry network errors, and retry only on 429 and 503.
+client = AtonixClient(retry=RetryPolicy(retry_network_errors=False, retry_statuses={429, 503}))
+```
+
+| Field                  | Default                   | Meaning                                                       |
+| ---------------------- | ------------------------- | ------------------------------------------------------------- |
+| `max_attempts`         | `3`                       | Total attempts per request, including the first.              |
+| `backoff_factor`       | `1.0`                     | Base delay in seconds; retry `n` waits up to `backoff_factor * 2 ** (n - 1)`. |
+| `max_backoff`          | `30.0`                    | Cap on the computed backoff, in seconds.                      |
+| `jitter`               | `True`                    | Wait a random time between 0 and the backoff.                 |
+| `retry_statuses`       | `{429, 500, 502, 503, 504}` | Statuses that are retried.                                  |
+| `retry_network_errors` | `True`                    | Retry connection errors and timeouts.                         |
+| `respect_retry_after`  | `True`                    | Use the server's `Retry-After` when present.                  |
+| `max_retry_after`      | `60.0`                    | Cap on a `Retry-After` wait, in seconds.                      |
+
+For anything else, subclass `RetryPolicy` and override
+[`should_retry`][atonix.RetryPolicy.should_retry] or [`get_delay`][atonix.RetryPolicy.get_delay].
+`should_retry` gets the HTTP method, the attempt number, and the response or network error.
+
+The older `max_retries` argument still works as a shorthand for
+`RetryPolicy(max_attempts=max_retries)`. Despite its name it counts total attempts, so `0` and `1`
+both turn retries off. Don't pass both.
 
 ## Inspecting `APIError`
 
