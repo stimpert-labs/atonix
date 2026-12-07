@@ -68,7 +68,7 @@ def main():
 
             # Example 5: Get all descendants (recursive)
             logger.info(f"\nFetching ALL descendants of '{first_asset.abbrev}'...")
-            all_descendants = client.assets.get_children(first_asset.id, include_descendants=True)
+            all_descendants = list(client.assets.get_children(first_asset.id, include_descendants=True))
             logger.info(f"Found {len(all_descendants)} total descendants (recursive)")
 
     except Exception as e:

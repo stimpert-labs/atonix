@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default (`False`) keeps the existing behavior: failed tags are logged and returned. (#99)
 - The process data guide documents the per-tag error model. (#99)
 
+### Changed
+- CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
+  `examples/` and `scripts/` as well as the package. Run it locally with `uv run ty check`.
+
+### Fixed
+- `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised
+  `TypeError`. Other examples now handle unset environment variables, optional fields, and external
+  model configurations instead of failing on them.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

@@ -26,7 +26,9 @@ NO_ENV = {"trust_env": False}
 
 def _ssl_context_of(client) -> ssl.SSLContext:
     """The SSL context the client's transport will actually use."""
-    return client._client._transport._pool._ssl_context
+    ctx = client._client._transport._pool._ssl_context
+    assert isinstance(ctx, ssl.SSLContext)
+    return ctx
 
 
 @pytest.fixture
@@ -94,7 +96,9 @@ class TestVerify:
 
     def test_ca_bundle_path_is_trusted(self, cls, mock_private_key, cert_files):
         ctx = _ssl_context_of(_make(cls, mock_private_key, verify=cert_files["cert"]))
-        subjects = [dict(x[0] for x in ca["subject"]) for ca in ctx.get_ca_certs()]
+        # typeshed types every cert-dict value as one broad union, so ty can't see that
+        # "subject" is a tuple of RDN tuples.
+        subjects = [dict(x[0] for x in ca["subject"]) for ca in ctx.get_ca_certs()]  # ty: ignore[no-matching-overload]
         assert {"commonName": "atonix-test.invalid"} in subjects
         assert ctx.verify_mode == ssl.CERT_REQUIRED
 
@@ -181,7 +185,7 @@ def tls_server(tmp_path):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
