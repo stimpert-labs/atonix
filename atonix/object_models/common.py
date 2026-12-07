@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Copyright (c) 2023-2026 Kolton Stimpert
-from typing import Generic, TypeVar
+from datetime import datetime
+from typing import Annotated, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+
+from atonix._datetime import to_wire
 
 T = TypeVar("T")
+
+RequestDatetime = Annotated[datetime, PlainSerializer(to_wire, return_type=str, when_used="json")]
+"""A datetime sent in a request body: serialized to UTC with a ``Z`` offset, naive taken as UTC."""
 
 
 class BaseAtonixModel(BaseModel):
