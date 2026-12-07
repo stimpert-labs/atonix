@@ -11,11 +11,15 @@ All exceptions derive from [`AtonixError`][atonix.AtonixError]. See
 
 ::: atonix.NotFoundError
 
+::: atonix.NoResultsError
+
 ::: atonix.RateLimitError
 
 ::: atonix.ServerError
 
 ::: atonix.APIError
+
+::: atonix.UnexpectedResponseError
 
 ::: atonix.QuerySizeError
 

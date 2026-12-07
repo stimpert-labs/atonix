@@ -37,12 +37,14 @@ from atonix.exceptions import (
     APIError,
     AtonixError,
     AuthenticationError,
+    NoResultsError,
     NotFoundError,
     PermissionDeniedError,
     QuerySizeError,
     RateLimitError,
     ServerError,
     TagDataError,
+    UnexpectedResponseError,
 )
 from atonix.issues import AsyncIssues, Issues
 from atonix.models import AsyncModels, Models
@@ -70,8 +72,10 @@ __all__ = [  # noqa: RUF022
     "AuthenticationError",
     "PermissionDeniedError",
     "NotFoundError",
+    "NoResultsError",
     "RateLimitError",
     "ServerError",
+    "UnexpectedResponseError",
     "QuerySizeError",
     "TagDataError",
     "__author__",

@@ -65,7 +65,10 @@ def _create_issue(issue: IssueCreate) -> Op[Issue]:
 
 def _patch_issue(issue_id: str, patch: IssuePatch) -> Op[Issue]:
     logger.debug("Patching issue %s", issue_id)
-    data = yield from call("PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(by_alias=True, exclude_none=True))
+    # The patch sets fields to fixed values, so applying it twice is harmless.
+    data = yield from call(
+        "PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(by_alias=True, exclude_none=True), idempotent=True
+    )
     return _first_result(Issue, data, f"No result returned when patching issue {issue_id}")
 
 
@@ -149,6 +152,10 @@ class Issues(BaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return self._run(_issue(issue_id))
 
@@ -300,6 +307,10 @@ class AsyncIssues(AsyncBaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return await self._run(_issue(issue_id))
 
