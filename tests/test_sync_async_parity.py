@@ -207,6 +207,20 @@ SCENARIOS = [
     ),
     Scenario("issues.delete_keywords none", "issues", "delete_keywords", (ISSUE_ID, []), requests=0),
     Scenario(
+        "issues.set_cause_types",
+        "issues",
+        "set_cause_types",
+        (ISSUE_ID, ["Wear and Tear"]),
+        routes=[("PATCH", f"/v1/issues/{ISSUE_ID}/issuecausetypes", [ok([])])],
+    ),
+    Scenario(
+        "issues.set_cause_types clear",
+        "issues",
+        "set_cause_types",
+        (ISSUE_ID, []),
+        routes=[("PATCH", f"/v1/issues/{ISSUE_ID}/issuecausetypes", [ok([])])],
+    ),
+    Scenario(
         "issues.create_discussion_entry",
         "issues",
         "create_discussion_entry",
@@ -242,6 +256,14 @@ SCENARIOS = [
         (ASSET_ID,),
         {"include_descendants": True},
         routes=[("GET", "/v1/models", [ok(make_models(3))])],
+    ),
+    Scenario(
+        "models.get_models changed filters",
+        "models",
+        "get_models",
+        (ASSET_ID,),
+        {"changed_after": AFTER, "changed_before": BEFORE},
+        routes=[("GET", "/v1/models", [ok(make_models(1))])],
     ),
     Scenario(
         "models.get_model_state",
@@ -298,6 +320,14 @@ SCENARIOS = [
         (ASSET_ID, AFTER, BEFORE),
         {"favorite": True, "include_descendants": True},
         routes=[("GET", "/v1/models/actions", [ok(make_action_items_by_asset(2))])],
+    ),
+    Scenario(
+        "models.get_model_actions_by_asset include_inactive",
+        "models",
+        "get_model_actions_by_asset",
+        (ASSET_ID, AFTER, BEFORE),
+        {"include_inactive": True},
+        routes=[("GET", "/v1/models/actions", [ok(make_action_items_by_asset(1))])],
     ),
     Scenario(
         "models.get_model everything",
@@ -444,6 +474,34 @@ SCENARIOS = [
         "process_data",
         "get_data_for_range",
         (SERVER_ID, BEFORE, AFTER, [TAG_ID], "1min"),
+        requests=0,
+    ),
+    Scenario(
+        "process_data.get_adjacent_record",
+        "process_data",
+        "get_adjacent_record",
+        (SERVER_ID, [TAG_ID, "tag-2"], AFTER),
+        {"archive": "1min", "mode": "next"},
+        routes=[
+            (
+                "POST",
+                "/v1/processdata/query/archiverecord",
+                [
+                    ok(
+                        [
+                            {"TagId": TAG_ID, "HttpCode": 200, "Data": {"Timestamp": AFTER.isoformat(), "Value": 1.5}},
+                            {"TagId": "tag-2", "HttpCode": 404, "Error": "Tag not found"},
+                        ]
+                    )
+                ],
+            )
+        ],
+    ),
+    Scenario(
+        "process_data.get_adjacent_record bad mode",
+        "process_data",
+        "get_adjacent_record",
+        (SERVER_ID, [TAG_ID], AFTER, "1min", "latest"),
         requests=0,
     ),
     Scenario(
