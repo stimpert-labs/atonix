@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also subclass `ValueError` for backward compatibility. (#14)
 - `ProcessData.get_data_for_range` (sync and async) accepts an `Archive` object as `archive`, as
   well as an archive name. An `Archive` carries its interval, so no lookup is needed. (#25)
+- `TagData.ok`: `False` when the API reported a non-2xx `http_code` for that tag. (#99)
+- `get_data_for_range` (sync and async) takes `raise_on_tag_error`. When `True`, a read in which
+  any tag failed raises the new `TagDataError` (an `APIError`), whose `failures` lists every failed
+  tag with its `tag_id`, `http_code` and `error`, and whose `results` keeps all the data. The
+  default (`False`) keeps the existing behavior: failed tags are logged and returned. (#99)
+- The process data guide documents the per-tag error model. (#99)
 
 ### Changed
 - CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,

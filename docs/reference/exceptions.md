@@ -22,3 +22,5 @@ All exceptions derive from [`AtonixError`][atonix.AtonixError]. See
 ::: atonix.UnexpectedResponseError
 
 ::: atonix.QuerySizeError
+
+::: atonix.TagDataError
