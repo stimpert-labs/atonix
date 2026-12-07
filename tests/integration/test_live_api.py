@@ -25,6 +25,7 @@ from typing import TypeVar
 
 import pytest
 
+from atonix import AtonixClient
 from atonix.object_models.assets import Asset
 from atonix.object_models.issues import BareIssue
 from atonix.object_models.models import Model
@@ -44,7 +45,7 @@ def _first(items: Iterable[T], n: int = SAMPLE_SIZE) -> list[T]:
     return list(islice(items, n))
 
 
-def _first_top_asset(live_client) -> Asset:
+def _first_top_asset(live_client: AtonixClient) -> Asset:
     """Return one top-level asset, or skip the test if the tenant has none."""
     assets = _first(live_client.assets.get_top(take=1), 1)
     if not assets:
