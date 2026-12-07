@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `ProcessData.get_data_for_range` (sync and async) accepts an `Archive` object as `archive`, as
+  well as an archive name. An `Archive` carries its interval, so no lookup is needed. (#25)
+
+### Changed
+- `get_data_for_range` caches archive intervals per server on the client. The first read from a
+  server fetches its archive list; later reads from that server, for any of its archives, skip
+  the lookup, so bulk reads send half as many requests. An archive name missing from the cache
+  triggers a fresh lookup before `ValueError` is raised. (#25)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
