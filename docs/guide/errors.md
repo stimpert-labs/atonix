@@ -31,6 +31,19 @@ except AtonixError as e:
 attempts with `max_retries` on the client (default 3; `0` or `1` turns retries off). Every request is
 attempted at least once.
 
+Retries never send a request twice when the first attempt could already have taken effect:
+
+- A **429** or a **failed connection** (connect error or timeout, connection pool timeout) is
+  retried for every request, because the server never processed it.
+- A **5xx**, a **read timeout** or a **dropped connection** is retried only for idempotent requests:
+  `GET`, `PUT`, `DELETE`, plus the library calls that are safe to repeat (`patch_issue`, process data
+  reads and writes). Calls that create something, such as `create_issue`, `add_keyword` and
+  `create_discussion_entry`, raise instead, so check whether the item was created before calling
+  again.
+
+For your own calls through `client.request()` (or `get`/`post`/...), pass `idempotent=True` to allow
+retries on a `POST` you know is safe to repeat, or `idempotent=False` to turn them off for one request.
+
 ## Inspecting `APIError`
 
 [`APIError`][atonix.APIError] carries the HTTP status and raw body when there is one:
