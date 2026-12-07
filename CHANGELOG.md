@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `status_code`, `response_content` and a new `code` (the error code from the response body) are
+  now on every `AtonixError`, not just `APIError`, so a handler that catches `AtonixError` can tell
+  what came back. `RateLimitError` has `retry_after`, parsed from the `Retry-After` header. (#14)
+- `NoResultsError` (a `NotFoundError`) for a single-item lookup that comes back empty, and
+  `UnexpectedResponseError` (an `APIError`) for a success response with the wrong content. Both
+  also subclass `ValueError` for backward compatibility. (#14)
+
 ### Changed
 - CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
   `examples/` and `scripts/` as well as the package. Run it locally with `uv run ty check`.
@@ -16,6 +24,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time, while process data reads, writes and tag filters sent it with no offset. **If you pass
   naive datetimes to Assets, Issues or Models on a machine that isn't set to UTC, the instant sent
   changes**: pass an aware datetime to keep the old meaning. Aware datetimes are unaffected. (#96)
+- An error reported inside an HTTP 200 response (`"Success": false`) is mapped exactly like an HTTP
+  status: a 429 code raises `RateLimitError` and a 5xx code raises `ServerError`. Previously only
+  401, 403 and 404 were mapped, and anything else was a plain `APIError`. (#14)
+- "No result" and malformed-response failures now raise `AtonixError` subclasses (#14):
+  - Empty single-item lookups (`get_asset_details`, `get_issue`, `get_tag_details`,
+    `get_model_state`) raise `NoResultsError`. Previously this was `ValueError`, which is still
+    caught.
+  - `get_model_config` with no result raises `NoResultsError`. Previously this was `IndexError`.
+  - An unknown archive in `get_data_for_range` raises `NoResultsError`. Previously this was
+    `ValueError`, which is still caught.
+  - A response that doesn't match its model raises `UnexpectedResponseError`. Previously this was
+    `pydantic.ValidationError`, which is still caught as `ValueError`.
+  - A process data query response without a success flag raises `UnexpectedResponseError`.
+    Previously this was `ValueError`, which is still caught.
+  - A create or update that returns no result raises `UnexpectedResponseError`. Previously this
+    was `APIError`, which is still caught.
+
+  As a result, `get_model(strict=True)` now raises only `AtonixError`, as documented.
 
 ### Fixed
 - `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised
@@ -26,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serializable". (#96)
 - `get_data_for_range` accepts a mix of naive and aware `start_time` / `end_time` instead of
   failing with a raw `TypeError`. (#96)
+- Retries no longer replay requests the server may already have processed. A 5xx response, read
+  timeout or dropped connection is now retried only for idempotent requests (GET, PUT, DELETE,
+  `patch_issue`, process data reads and writes), so `create_issue`, `add_keyword` and
+  `create_discussion_entry` can no longer create duplicates. 429 responses and failed connections
+  are still retried for every request. `AtonixClient.request` and `AsyncAtonixClient.request` (and
+  `get`/`post`/...) take an `idempotent` argument to override the default per call. (#97)
 
 ## [0.10.0] - 2026-12-04
 

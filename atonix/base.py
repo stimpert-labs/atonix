@@ -20,7 +20,9 @@ from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
-from atonix.exceptions import APIError
+from pydantic import ValidationError
+
+from atonix.exceptions import NoResultsError, UnexpectedResponseError
 from atonix.object_models.common import APIResponse
 
 if TYPE_CHECKING:
@@ -31,19 +33,34 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-def _parse_api_response(result_type: type[T], data: dict[str, Any]) -> APIResponse[T]:
-    """Parse raw response data into an ``APIResponse`` parametrized with ``result_type`` at runtime."""
+def _parse_api_response(result_type: type[T], data: Any) -> APIResponse[T]:
+    """Parse raw response data into an ``APIResponse`` parametrized with ``result_type`` at runtime.
+
+    Raises:
+        UnexpectedResponseError: If ``data`` doesn't have the shape of that response.
+    """
+    if not isinstance(data, dict):
+        raise UnexpectedResponseError(f"Expected a JSON object response, got {type(data).__name__}")
     # Static checkers reject subscripting a generic with a runtime variable, but
     # Pydantic needs the concrete parametrization to validate the result items.
     response_model: type[APIResponse[T]] = cast(Any, APIResponse)[result_type]
-    return response_model(**data)
+    try:
+        return response_model(**data)
+    except ValidationError as e:
+        raise UnexpectedResponseError(f"Unexpected response for {result_type.__name__}: {e}") from e
 
 
-def _first_result(result_type: type[T], data: dict[str, Any], error: str) -> T:
-    """Parse ``data`` and return its first result, raising ``APIError(error)`` when there is none."""
+def _first_result(result_type: type[T], data: Any, error: str) -> T:
+    """Parse ``data`` and return its first result.
+
+    For a write (create or update) whose response should echo the item back.
+
+    Raises:
+        UnexpectedResponseError: With message ``error`` when the response holds no result.
+    """
     results = _parse_api_response(result_type, data).results
     if not results:
-        raise APIError(error)
+        raise UnexpectedResponseError(error)
     return results[0]
 
 
@@ -55,27 +72,38 @@ class Call:
     endpoint: str
     params: dict[str, Any] | None = None
     json: Any = None
+    idempotent: bool | None = None
+    """Whether the request may be retried after the server could have acted on it.
+    ``None`` decides from the HTTP method (see ``AtonixClient.request``)."""
 
 
 Op: TypeAlias = Generator[Call, Any, T]
 """An operation: yields ``Call``s, is sent each parsed response, and returns a ``T``."""
 
 
-def call(method: str, endpoint: str, *, params: dict[str, Any] | None = None, json: Any = None) -> Op[Any]:
+def call(
+    method: str,
+    endpoint: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json: Any = None,
+    idempotent: bool | None = None,
+) -> Op[Any]:
     """Operation that performs a single request and returns its parsed response."""
-    return (yield Call(method, endpoint, params, json))
+    return (yield Call(method, endpoint, params, json, idempotent))
 
 
 def single(endpoint: str, result_type: type[T], params: dict[str, Any] | None = None) -> Op[T]:
     """Operation that GETs an endpoint returning a wrapped list and returns its first result.
 
     Raises:
-        ValueError: If no results were found in the response.
+        NoResultsError: If the response holds no result.
+        UnexpectedResponseError: If the response doesn't have the expected shape.
     """
     data = yield Call("GET", endpoint, params)
     response = _parse_api_response(result_type, data)
     if not response.results:
-        raise ValueError(f"No results found for {endpoint}")
+        raise NoResultsError(f"No results found for {endpoint}")
     return response.results[0]
 
 
@@ -146,7 +174,9 @@ class BaseResource:
         self._client = client
 
     def _send(self, request: Call) -> Any:
-        return self._client.request(request.method, request.endpoint, params=request.params, json=request.json)
+        return self._client.request(
+            request.method, request.endpoint, params=request.params, json=request.json, idempotent=request.idempotent
+        )
 
     def _run(self, op: Op[T]) -> T:
         """Drive an operation to completion, performing each request it yields."""
@@ -181,7 +211,9 @@ class AsyncBaseResource:
         self._client = client
 
     async def _send(self, request: Call) -> Any:
-        return await self._client.request(request.method, request.endpoint, params=request.params, json=request.json)
+        return await self._client.request(
+            request.method, request.endpoint, params=request.params, json=request.json, idempotent=request.idempotent
+        )
 
     async def _run(self, op: Op[T]) -> T:
         """Drive an operation to completion, awaiting each request it yields."""
