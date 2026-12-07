@@ -35,7 +35,7 @@ from atonix import (
 )
 from atonix.object_models.issues import IssueCreate, IssueDiscussionEntryCreate, IssueKeyword, IssuePatch
 from atonix.object_models.models import Model
-from atonix.object_models.processdata import TagData
+from atonix.object_models.processdata import Archive, TagData
 from tests.conftest import (
     BASE_URL,
     make_action_items,
@@ -431,6 +431,13 @@ SCENARIOS = [
             ),
         ],
         requests=2,
+    ),
+    Scenario(
+        "process_data.get_data_for_range archive object",
+        "process_data",
+        "get_data_for_range",
+        (SERVER_ID, AFTER, AFTER + timedelta(hours=1), [TAG_ID], Archive(Name="5min", Interval=300)),
+        routes=[("POST", "/v1/processdata/query", query_echo_side_effect)],
     ),
     Scenario(
         "process_data.get_data_for_range bad range",
