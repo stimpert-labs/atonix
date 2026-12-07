@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Models.get_models` takes `changed_after` and `changed_before`, and
   `Models.get_model_actions_by_asset` takes `include_inactive`, matching the spec. Sync and async.
   (#98)
+- `RetryPolicy`, passed to `AtonixClient` / `AsyncAtonixClient` as `retry`, configures retries:
+  `max_attempts`, `backoff_factor`, `max_backoff`, `jitter`, `retry_statuses`,
+  `retry_network_errors`, `respect_retry_after` and `max_retry_after`. `RetryPolicy.disabled()`
+  turns retries off. Subclass it and override `should_retry` or `get_delay` for custom
+  behavior. The client's policy is available as `client.retry`. The default policy keeps the
+  idempotency rules from #97: a request that isn't idempotent is retried only after a 429 or a
+  failed connection. (#9)
 
 ### Changed
 - CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
@@ -64,6 +71,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server fetches its archive list; later reads from that server, for any of its archives, skip
   the lookup, so bulk reads send half as many requests. An archive name missing from the cache
   triggers a fresh lookup before `NoResultsError` is raised. (#25)
+- Retry waits now use full jitter by default: a random time between 0 and the exponential
+  backoff (1s, 2s, ...), instead of exactly that backoff. (#9)
+- A 429 or 5xx response with a `Retry-After` header waits as long as the header says (capped at
+  60s) instead of the computed backoff. (#9)
+- Network errors are retried with the same backoff as error responses, instead of a fixed 1s. (#9)
+- `max_retries` is kept as a shorthand for `retry=RetryPolicy(max_attempts=max_retries)`, with the
+  same meaning as before (total attempts; `0` and `1` disable retries). Its default is now `None`
+  (use the default policy). Passing both `max_retries` and `retry` raises `ValueError`. (#9)
 
 ### Fixed
 - `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised

@@ -83,7 +83,8 @@ With everything set, construction is just `AtonixClient()`.
 | ------------- | ------------------------ | --------------------------------------------------------------------------- |
 | `environment` | `ATONIX_ENVIRONMENT`, then `AtonixEnvironment.US` | An [`AtonixEnvironment`][atonix.AtonixEnvironment] (`US`, `INDIA`), its name as a string, or a custom base URL (see [below](#custom-and-on-premises-deployments)). |
 | `timeout`     | `30.0`                   | Per-request timeout in seconds.                                             |
-| `max_retries` | `3`                      | Max attempts per request for 429, 5xx, and network errors (min. 1 attempt). |
+| `retry`       | `RetryPolicy()`          | How 429, 5xx, and network errors are retried. See [Retries](../guide/errors.md#retries). |
+| `max_retries` | `None`                   | Older shorthand for `retry=RetryPolicy(max_attempts=max_retries)`.          |
 | `allow_insecure` | `False`               | Allow a plain `http://` custom URL (local testing only). By default only `https://` is accepted. |
 | `verify`      | `True`                   | TLS server verification: `True`, a CA bundle path, an `ssl.SSLContext`, or `False`. See [TLS](#tls). |
 | `cert`        | `None`                   | Client certificate for mutual TLS. See [TLS](#tls).                         |
@@ -94,7 +95,9 @@ With everything set, construction is just `AtonixClient()`.
 ```python
 from atonix import AtonixClient, AtonixEnvironment
 
-client = AtonixClient(environment=AtonixEnvironment.INDIA, timeout=60, max_retries=5)
+from atonix import RetryPolicy
+
+client = AtonixClient(environment=AtonixEnvironment.INDIA, timeout=60, retry=RetryPolicy(max_attempts=5))
 ```
 
 ### Custom and on-premises deployments

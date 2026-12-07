@@ -49,6 +49,7 @@ from atonix.exceptions import (
 from atonix.issues import AsyncIssues, Issues
 from atonix.models import AsyncModels, Models
 from atonix.processdata import AsyncProcessData, ProcessData
+from atonix.retry import RetryPolicy
 
 # Grouped by kind rather than sorted: clients, sync resources, async resources, exceptions.
 __all__ = [  # noqa: RUF022
@@ -56,6 +57,7 @@ __all__ = [  # noqa: RUF022
     "AtonixClient",
     "AsyncAtonixClient",
     "AtonixEnvironment",
+    "RetryPolicy",
     # Sync resources
     "Assets",
     "Issues",
