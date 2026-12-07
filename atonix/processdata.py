@@ -282,16 +282,19 @@ def _data_for_range(
         raise NoResultsError(f"Archive `{archive}` not found on server: {server_id}")
     interval = archive_info.interval
 
+    # The query endpoint is a read sent as POST, so it is safe to retry (idempotent=True).
     if not _check_query_size(tag_ids, start_time, end_time, interval, chunk):
         payload = _build_query_payload(server_id, start_time, end_time, tag_ids, archive)
-        return _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload)))
+        return _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
 
     chunks = _plan_read_chunks(tag_ids, start_time, end_time, interval)
     logger.info("Query exceeds %d points; splitting into %d sub-queries", _READ_CHUNK_LIMIT, len(chunks))
     chunk_results = []
     for chunk_tags, chunk_start, chunk_end in chunks:
         payload = _build_query_payload(server_id, chunk_start, chunk_end, chunk_tags, archive)
-        chunk_results.append(_parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload))))
+        chunk_results.append(
+            _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
+        )
     return _merge_tag_results(tag_ids, chunk_results)
 
 
@@ -301,18 +304,20 @@ def _write_tag_data(server_id: str, archive: str, data: list[TagData]) -> Op[Non
     def _payload(tag_data: list[dict[str, Any]]) -> dict[str, Any]:
         return {"ServerId": server_id, "Archive": archive, "TagData": tag_data}
 
+    # A write stores values at given timestamps; sending it again overwrites them with the same
+    # values, so it is safe to retry (idempotent=True).
     # Pack tag entries into as few POSTs as possible without exceeding _WRITE_CHUNK_LIMIT points each.
     batch: list[dict[str, Any]] = []
     batch_points = 0
     for entry, points in _iter_tag_chunks(data):
         if batch and batch_points + points > _WRITE_CHUNK_LIMIT:
-            yield from call("POST", "/v1/processdata/write", json=_payload(batch))
+            yield from call("POST", "/v1/processdata/write", json=_payload(batch), idempotent=True)
             batch, batch_points = [], 0
         batch.append(entry)
         batch_points += points
 
     if batch:
-        yield from call("POST", "/v1/processdata/write", json=_payload(batch))
+        yield from call("POST", "/v1/processdata/write", json=_payload(batch), idempotent=True)
 
 
 # --- Public resources ---

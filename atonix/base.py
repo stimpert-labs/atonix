@@ -78,15 +78,25 @@ class Call:
     endpoint: str
     params: dict[str, Any] | None = None
     json: Any = None
+    idempotent: bool | None = None
+    """Whether the request may be retried after the server could have acted on it.
+    ``None`` decides from the HTTP method (see ``AtonixClient.request``)."""
 
 
 Op: TypeAlias = Generator[Call, Any, T]
 """An operation: yields ``Call``s, is sent each parsed response, and returns a ``T``."""
 
 
-def call(method: str, endpoint: str, *, params: dict[str, Any] | None = None, json: Any = None) -> Op[Any]:
+def call(
+    method: str,
+    endpoint: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json: Any = None,
+    idempotent: bool | None = None,
+) -> Op[Any]:
     """Operation that performs a single request and returns its parsed response."""
-    return (yield Call(method, endpoint, params, json))
+    return (yield Call(method, endpoint, params, json, idempotent))
 
 
 def single(endpoint: str, result_type: type[T], params: dict[str, Any] | None = None) -> Op[T]:
@@ -170,7 +180,9 @@ class BaseResource:
         self._client = client
 
     def _send(self, request: Call) -> Any:
-        return self._client.request(request.method, request.endpoint, params=request.params, json=request.json)
+        return self._client.request(
+            request.method, request.endpoint, params=request.params, json=request.json, idempotent=request.idempotent
+        )
 
     def _run(self, op: Op[T]) -> T:
         """Drive an operation to completion, performing each request it yields."""
@@ -205,7 +217,9 @@ class AsyncBaseResource:
         self._client = client
 
     async def _send(self, request: Call) -> Any:
-        return await self._client.request(request.method, request.endpoint, params=request.params, json=request.json)
+        return await self._client.request(
+            request.method, request.endpoint, params=request.params, json=request.json, idempotent=request.idempotent
+        )
 
     async def _run(self, op: Op[T]) -> T:
         """Drive an operation to completion, awaiting each request it yields."""
