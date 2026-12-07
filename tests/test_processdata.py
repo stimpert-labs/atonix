@@ -453,9 +453,9 @@ class TestGetDataForRangeEdgeCases:
 
         assert route.call_count == 2
         payloads = [json.loads(c.request.content) for c in route.calls]
-        assert payloads[0]["Start"] == start.isoformat()
+        assert payloads[0]["Start"] == "2024-01-01T00:00:00.000Z"
         assert payloads[0]["End"] == payloads[1]["Start"]
-        assert payloads[1]["End"] == end.isoformat()
+        assert datetime.fromisoformat(payloads[1]["End"]) == end
 
         assert len(result) == 1
         boundary = datetime.fromisoformat(payloads[0]["End"])
@@ -725,9 +725,24 @@ class TestGetAdjacentRecord:
             "ServerId": self.SERVER_ID,
             "Archive": "1min",
             "TagIds": [self.TAG_A, self.TAG_B],
-            "Timestamp": "2024-01-15T12:00:00+00:00",
+            "Timestamp": "2024-01-15T12:00:00.000Z",
             "Mode": "previous",
         }
+
+    @respx.mock
+    def test_timestamp_is_sent_as_utc(self, mock_client):
+        """Like every other outgoing datetime (#96): aware values convert to UTC, naive ones are UTC."""
+        from datetime import timezone
+
+        route = respx.post(self.URL).mock(return_value=self._response([]))
+        pd_api = ProcessData(mock_client)
+
+        pd_api.get_adjacent_record(
+            self.SERVER_ID, [self.TAG_A], datetime(2024, 1, 15, 7, tzinfo=timezone(timedelta(hours=-5))), "1min"
+        )
+        pd_api.get_adjacent_record(self.SERVER_ID, [self.TAG_A], datetime(2024, 1, 15, 12), "1min")
+
+        assert [json.loads(c.request.content)["Timestamp"] for c in route.calls] == ["2024-01-15T12:00:00.000Z"] * 2
 
     @respx.mock
     def test_next_mode(self, mock_client):

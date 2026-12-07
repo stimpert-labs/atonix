@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Copyright (c) 2023-2026 Kolton Stimpert
-from datetime import UTC, datetime
+from datetime import datetime
 
 import respx
 from httpx import Response
@@ -154,13 +154,13 @@ def test_get_model_actions_with_filters(mock_client):
     start_date = datetime(2023, 1, 1, 12, 0, 0)
     end_date = datetime(2023, 1, 31, 12, 0, 0)
 
-    # Expected formatting: 2023-01-01T12:00:00.000Z
-    # The code implementation uses: .astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
-
-    def fmt(dt):
-        return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-
-    params = {"skip": 0, "take": 500, "changedAfter": fmt(start_date), "changedBefore": fmt(end_date)}
+    # Naive datetimes are sent as UTC (#96).
+    params = {
+        "skip": 0,
+        "take": 500,
+        "changedAfter": "2023-01-01T12:00:00.000Z",
+        "changedBefore": "2023-01-31T12:00:00.000Z",
+    }
 
     respx.get(f"{BASE_URL}/v1/models/{model_id}/actions", params=params).mock(
         return_value=Response(
