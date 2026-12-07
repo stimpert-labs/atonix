@@ -30,8 +30,8 @@ def main():
         client = AtonixClient()
 
         # First, we need to get an asset to work with
-        if os.getenv("ASSET_ID"):
-            target_asset = client.assets.get_asset_details(os.getenv("ASSET_ID"))
+        if asset_id := os.getenv("ASSET_ID"):
+            target_asset = client.assets.get_asset_details(asset_id)
         else:
             logger.info("Fetching top-level assets...")
             top_assets = list(client.assets.get_top(take=10))
