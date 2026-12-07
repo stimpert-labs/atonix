@@ -41,8 +41,8 @@ Retries never send a request twice when the first attempt could already have tak
 - A **429** or a **failed connection** (connect error or timeout, connection pool timeout) is
   retried for every request, because the server never processed it.
 - A **5xx**, a **read timeout** or a **dropped connection** is retried only for idempotent requests:
-  `GET`, `PUT`, `DELETE`, plus the library calls that are safe to repeat (`patch_issue`, process data
-  reads and writes). Calls that create something, such as `create_issue`, `add_keyword` and
+  `GET`, `PUT`, `DELETE`, plus the library calls that are safe to repeat (`patch_issue`, `set_cause_types`,
+  process data reads, including `get_adjacent_record`, and writes). Calls that create something, such as `create_issue`, `add_keyword` and
   `create_discussion_entry`, raise instead, so check whether the item was created before calling
   again.
 

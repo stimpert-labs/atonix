@@ -950,6 +950,24 @@ class TestIdempotentRetries:
         assert route.call_count == 2
 
     @respx.mock
+    def test_set_cause_types_is_retried(self, client):
+        route = respx.patch(f"{BASE_URL}/v1/issues/{ISSUE_ID}/issuecausetypes")
+        route.side_effect = [httpx.ReadTimeout("timed out"), Response(200, json=make_api_response([]))]
+
+        client.issues.set_cause_types(ISSUE_ID, ["Wear and Tear"])
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_get_adjacent_record_is_retried(self, client):
+        from datetime import UTC, datetime
+
+        route = respx.post(f"{BASE_URL}/v1/processdata/query/archiverecord")
+        route.side_effect = [Response(502, json={"Success": False}), Response(200, json=make_api_response([]))]
+
+        client.process_data.get_adjacent_record(SERVER_ID, ["tag1"], datetime(2024, 1, 1, tzinfo=UTC), "1min")
+        assert route.call_count == 2
+
+    @respx.mock
     def test_process_data_write_is_retried(self, client):
         from datetime import UTC, datetime
 

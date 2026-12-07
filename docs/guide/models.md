@@ -19,6 +19,8 @@ state, and the action history for models attached to assets.
         print(model.name)
     ```
 
+Pass `changed_after` and `changed_before` to list only the models changed in a time window.
+
 ## One model with everything attached
 
 [`get_model`][atonix.Models.get_model] takes a model ID (or a `Model` you already have) and can
@@ -82,4 +84,4 @@ To check many models at once, query by asset instead of model by model:
     ```
 
 [`get_model_actions_by_asset`][atonix.Models.get_model_actions_by_asset] works the same way for
-action history.
+action history. Pass `include_inactive=True` to include actions on models that aren't active.

@@ -33,11 +33,22 @@ logger = logging.getLogger(__name__)
 # --- Shared request logic (used by both Models and AsyncModels) ---
 
 
-def _models(asset_id: str, include_descendants: bool, skip: int, take: int) -> Pager[Model]:
+def _models(
+    asset_id: str,
+    include_descendants: bool,
+    skip: int,
+    take: int,
+    changed_after: datetime | None = None,
+    changed_before: datetime | None = None,
+) -> Pager[Model]:
     params = {
         "assetId": asset_id,
         "includeDescendants": str(include_descendants).lower(),
     }
+    if changed_after:
+        params["changedAfter"] = to_wire(changed_after)
+    if changed_before:
+        params["changedBefore"] = to_wire(changed_before)
     return Pager("/v1/models", Model, params=params, skip=skip, take=take)
 
 
@@ -92,6 +103,7 @@ def _model_actions_by_asset(
     include_descendants: bool,
     skip: int,
     take: int,
+    include_inactive: bool = False,
 ) -> Pager[Action]:
     params = {
         "assetId": asset_id,
@@ -102,6 +114,8 @@ def _model_actions_by_asset(
         params["favorite"] = "true"
     if include_descendants:
         params["includeDescendants"] = "true"
+    if include_inactive:
+        params["includeInactive"] = "true"
     return Pager("/v1/models/actions", Action, params=params, skip=skip, take=take)
 
 
@@ -159,7 +173,13 @@ class Models(BaseResource):
     """Interface for the Atonix Models (Monitoring) API."""
 
     def get_models(
-        self, asset_id: str, include_descendants: bool = False, skip: int = 0, take: int = 500
+        self,
+        asset_id: str,
+        include_descendants: bool = False,
+        skip: int = 0,
+        take: int = 500,
+        changed_after: datetime | None = None,
+        changed_before: datetime | None = None,
     ) -> Iterator[Model]:
         """
         List models for a specific asset.
@@ -169,11 +189,13 @@ class Models(BaseResource):
             include_descendants: Whether to include models from child assets.
             skip: Number of models to skip for initial offset.
             take: Number of models to retrieve per API page (max 500).
+            changed_after: Only models changed on or after this date.
+            changed_before: Only models changed on or before this date.
 
         Yields:
             Model objects one by one.
         """
-        return self._iterate(_models(asset_id, include_descendants, skip, take))
+        return self._iterate(_models(asset_id, include_descendants, skip, take, changed_after, changed_before))
 
     def get_model_state(self, model_id: str) -> AlertState:
         """
@@ -265,6 +287,7 @@ class Models(BaseResource):
         include_descendants: bool = False,
         skip: int = 0,
         take: int = 500,
+        include_inactive: bool = False,
     ) -> Iterator[Action]:
         """
         Get all action items for an asset's models within a date range.
@@ -277,12 +300,15 @@ class Models(BaseResource):
             include_descendants: Whether to include models from child assets.
             skip: Offset for pagination.
             take: Results per page.
+            include_inactive: Whether to include actions from models that are not active.
 
         Yields:
             Action objects one by one.
         """
         return self._iterate(
-            _model_actions_by_asset(asset_id, changed_after, changed_before, favorite, include_descendants, skip, take)
+            _model_actions_by_asset(
+                asset_id, changed_after, changed_before, favorite, include_descendants, skip, take, include_inactive
+            )
         )
 
     def get_model(
@@ -331,7 +357,13 @@ class AsyncModels(AsyncBaseResource):
     """Async interface for the Atonix Models (Monitoring) API."""
 
     def get_models(
-        self, asset_id: str, include_descendants: bool = False, skip: int = 0, take: int = 500
+        self,
+        asset_id: str,
+        include_descendants: bool = False,
+        skip: int = 0,
+        take: int = 500,
+        changed_after: datetime | None = None,
+        changed_before: datetime | None = None,
     ) -> AsyncIterator[Model]:
         """
         List models for a specific asset.
@@ -341,11 +373,13 @@ class AsyncModels(AsyncBaseResource):
             include_descendants: Whether to include models from child assets.
             skip: Number of models to skip for initial offset.
             take: Number of models to retrieve per API page (max 500).
+            changed_after: Only models changed on or after this date.
+            changed_before: Only models changed on or before this date.
 
         Returns:
             An async iterator of Model objects.
         """
-        return self._iterate(_models(asset_id, include_descendants, skip, take))
+        return self._iterate(_models(asset_id, include_descendants, skip, take, changed_after, changed_before))
 
     async def get_model_state(self, model_id: str) -> AlertState:
         """
@@ -437,6 +471,7 @@ class AsyncModels(AsyncBaseResource):
         include_descendants: bool = False,
         skip: int = 0,
         take: int = 500,
+        include_inactive: bool = False,
     ) -> AsyncIterator[Action]:
         """
         Get all action items for an asset's models within a date range.
@@ -449,12 +484,15 @@ class AsyncModels(AsyncBaseResource):
             include_descendants: Whether to include models from child assets.
             skip: Offset for pagination.
             take: Results per page.
+            include_inactive: Whether to include actions from models that are not active.
 
         Returns:
             An async iterator of Action objects.
         """
         return self._iterate(
-            _model_actions_by_asset(asset_id, changed_after, changed_before, favorite, include_descendants, skip, take)
+            _model_actions_by_asset(
+                asset_id, changed_after, changed_before, favorite, include_descendants, skip, take, include_inactive
+            )
         )
 
     async def get_model(

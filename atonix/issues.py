@@ -106,6 +106,12 @@ def _create_discussion_entry(issue_id: str, entry: IssueDiscussionEntryCreate) -
     )
 
 
+def _set_cause_types(issue_id: str, cause_types: list[str]) -> Op[None]:
+    logger.debug("Setting cause types on issue %s: %s", issue_id, cause_types)
+    # The call replaces the whole list with the same values each time, so repeating it is harmless.
+    yield from call("PATCH", f"/v1/issues/{issue_id}/issuecausetypes", json=list(cause_types), idempotent=True)
+
+
 def _discussion_entries(issue_id: str, skip: int, take: int) -> Pager[IssueDiscussionEntryDetails]:
     return Pager(f"/v1/issues/{issue_id}/discussionentries", IssueDiscussionEntryDetails, skip=skip, take=take)
 
@@ -187,6 +193,20 @@ class Issues(BaseResource):
             The updated Issue object.
         """
         return self._run(_patch_issue(issue_id, patch))
+
+    def set_cause_types(self, issue_id: str, cause_types: list[str]) -> None:
+        """
+        Set an issue's cause types, replacing all existing ones.
+
+        Args:
+            issue_id: The unique identifier (GUID) of the issue.
+            cause_types: Cause type descriptions, as they appear in ``Issue.issue_cause_type_descs``.
+                An empty list removes every cause type from the issue.
+
+        Raises:
+            AtonixError: If the request fails.
+        """
+        self._run(_set_cause_types(issue_id, cause_types))
 
     def get_keywords(self, issue_id: str, skip: int = 0, take: int = 50) -> Iterator[IssueKeyword]:
         """
@@ -342,6 +362,20 @@ class AsyncIssues(AsyncBaseResource):
             The updated Issue object.
         """
         return await self._run(_patch_issue(issue_id, patch))
+
+    async def set_cause_types(self, issue_id: str, cause_types: list[str]) -> None:
+        """
+        Set an issue's cause types, replacing all existing ones.
+
+        Args:
+            issue_id: The unique identifier (GUID) of the issue.
+            cause_types: Cause type descriptions, as they appear in ``Issue.issue_cause_type_descs``.
+                An empty list removes every cause type from the issue.
+
+        Raises:
+            AtonixError: If the request fails.
+        """
+        await self._run(_set_cause_types(issue_id, cause_types))
 
     def get_keywords(self, issue_id: str, skip: int = 0, take: int = 50) -> AsyncIterator[IssueKeyword]:
         """

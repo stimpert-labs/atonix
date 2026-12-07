@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tag with its `tag_id`, `http_code` and `error`, and whose `results` keeps all the data. The
   default (`False`) keeps the existing behavior: failed tags are logged and returned. (#99)
 - The process data guide documents the per-tag error model. (#99)
+- `Issues.set_cause_types(issue_id, cause_types)` (and async) sets an issue's cause types,
+  replacing the existing ones (`PATCH /v1/issues/{issueId}/issuecausetypes`). (#98)
+- `ProcessData.get_adjacent_record(server_id, tag_ids, timestamp, archive, mode="previous")` (and
+  async) returns each tag's stored record just before or after a reference time
+  (`POST /v1/processdata/query/archiverecord`), as a new `TagRecord` model. (#98)
+- Both new calls count as idempotent, so a 5xx or read timeout is retried: `set_cause_types`
+  replaces the whole list, and the archive-record query only reads. (#98)
+- `Models.get_models` takes `changed_after` and `changed_before`, and
+  `Models.get_model_actions_by_asset` takes `include_inactive`, matching the spec. Sync and async.
+  (#98)
 
 ### Changed
 - CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,

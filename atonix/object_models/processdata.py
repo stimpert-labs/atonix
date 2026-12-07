@@ -58,3 +58,24 @@ class TagData(BaseAtonixModel):
     def ok(self) -> bool:
         """True unless the API reported a non-2xx ``http_code`` for this tag. A missing code counts as success."""
         return self.http_code is None or 200 <= self.http_code < 300
+
+
+class TagRecord(BaseAtonixModel):
+    """
+    One tag's stored record adjacent to a reference time, from ``get_adjacent_record``.
+
+    ``timestamp``, ``value`` and ``status`` are ``None`` when the API found no record, or
+    reported an error for this tag (see ``http_code`` and ``error``).
+    """
+
+    tag_id: str = Field(alias="TagId")
+    http_code: int | None = Field(default=None, alias="HttpCode")
+    error: str | None = Field(default=None, alias="Error")
+    timestamp: datetime | None = Field(default=None, validation_alias=AliasPath("Data", "Timestamp"))
+    value: float | None = Field(default=None, validation_alias=AliasPath("Data", "Value"))
+    status: int | None = Field(default=None, validation_alias=AliasPath("Data", "Status"))
+
+    @property
+    def ok(self) -> bool:
+        """True unless the API reported a non-2xx ``http_code`` for this tag. A missing code counts as success."""
+        return self.http_code is None or 200 <= self.http_code < 300
