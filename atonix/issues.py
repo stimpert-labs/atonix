@@ -7,7 +7,8 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
-from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _first_result, _to_utc_ms_str, call, single
+from atonix._datetime import to_wire
+from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _first_result, call, single
 from atonix.object_models.issues import (
     BareIssue,
     Issue,
@@ -47,9 +48,9 @@ def _issues(
     if status:
         params["status"] = status
     if changed_after:
-        params["changedAfter"] = _to_utc_ms_str(changed_after)
+        params["changedAfter"] = to_wire(changed_after)
     if changed_before:
-        params["changedBefore"] = _to_utc_ms_str(changed_before)
+        params["changedBefore"] = to_wire(changed_before)
     return Pager("/v1/issues", BareIssue, params=params, skip=skip, take=take)
 
 
@@ -59,13 +60,15 @@ def _issue(issue_id: str) -> Op[Issue]:
 
 def _create_issue(issue: IssueCreate) -> Op[Issue]:
     logger.debug("Creating issue: %s", issue.title)
-    data = yield from call("POST", "/v1/issues", json=issue.model_dump(by_alias=True, exclude_none=True))
+    data = yield from call("POST", "/v1/issues", json=issue.model_dump(mode="json", by_alias=True, exclude_none=True))
     return _first_result(Issue, data, "Failed to retrieve created issue details from response")
 
 
 def _patch_issue(issue_id: str, patch: IssuePatch) -> Op[Issue]:
     logger.debug("Patching issue %s", issue_id)
-    data = yield from call("PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(by_alias=True, exclude_none=True))
+    data = yield from call(
+        "PATCH", f"/v1/issues/{issue_id}", json=patch.model_dump(mode="json", by_alias=True, exclude_none=True)
+    )
     return _first_result(Issue, data, f"No result returned when patching issue {issue_id}")
 
 
@@ -92,7 +95,7 @@ def _create_discussion_entry(issue_id: str, entry: IssueDiscussionEntryCreate) -
     data = yield from call(
         "POST",
         f"/v1/issues/{issue_id}/discussionentries",
-        json=entry.model_dump(by_alias=True, exclude_none=True),
+        json=entry.model_dump(mode="json", by_alias=True, exclude_none=True),
     )
     return _first_result(
         IssueDiscussionEntry, data, f"No result returned when creating discussion entry on issue {issue_id}"

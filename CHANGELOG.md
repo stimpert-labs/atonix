@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Naive datetimes are now treated as UTC everywhere.** Every datetime the library sends goes
+  through one helper and carries an explicit `Z` offset. Previously, Assets, Issues and Models
+  filters (`changed_after`, `changed_before`) treated a naive datetime as the machine's local
+  time, while process data reads, writes and tag filters sent it with no offset. **If you pass
+  naive datetimes to Assets, Issues or Models on a machine that isn't set to UTC, the instant sent
+  changes**: pass an aware datetime to keep the old meaning. Aware datetimes are unaffected. (#96)
+
+### Fixed
+- `IssueCreate.resolve_by_date` and `IssuePatch.resolve_by_date` can now be set. Any datetime
+  there made `create_issue` / `patch_issue` fail with "Object of type datetime is not JSON
+  serializable". (#96)
+- `get_data_for_range` accepts a mix of naive and aware `start_time` / `end_time` instead of
+  failing with a raw `TypeError`. (#96)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

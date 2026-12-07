@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
 from atonix.exceptions import APIError
@@ -30,11 +29,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-
-def _to_utc_ms_str(dt: datetime) -> str:
-    """Format a datetime as UTC ISO 8601 with millisecond precision (e.g. '2024-01-15T12:00:00.000Z')."""
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _parse_api_response(result_type: type[T], data: dict[str, Any]) -> APIResponse[T]:
