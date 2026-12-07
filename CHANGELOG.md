@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behavior. The client's policy is available as `client.retry`. (#9)
 
 ### Changed
+- CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
+  `examples/` and `scripts/` as well as the package. Run it locally with `uv run ty check`.
 - Retry waits now use full jitter by default: a random time between 0 and the exponential
   backoff (1s, 2s, ...), instead of exactly that backoff. (#9)
 - A 429 or 5xx response with a `Retry-After` header waits as long as the header says (capped at
@@ -23,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `max_retries` is kept as a shorthand for `retry=RetryPolicy(max_attempts=max_retries)`, with the
   same meaning as before (total attempts; `0` and `1` disable retries). Its default is now `None`
   (use the default policy). Passing both `max_retries` and `retry` raises `ValueError`. (#9)
+
+### Fixed
+- `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised
+  `TypeError`. Other examples now handle unset environment variables, optional fields, and external
+  model configurations instead of failing on them.
 
 ## [0.10.0] - 2026-12-04
 
