@@ -78,6 +78,38 @@ class TestRetryPolicy:
         assert RetryPolicy().should_retry(1, "GET", error=error)
         assert not RetryPolicy(retry_network_errors=False).should_retry(1, "GET", error=error)
 
+    @pytest.mark.parametrize(
+        ("method", "idempotent", "status", "retried"),
+        [
+            ("POST", None, 503, False),  # may have been processed
+            ("POST", None, 429, True),  # rejected unprocessed
+            ("PATCH", None, 500, False),
+            ("POST", True, 503, True),  # caller vouches it's safe
+            ("GET", False, 503, False),  # caller opts out
+            ("GET", False, 429, True),
+            ("put", None, 502, True),
+        ],
+    )
+    def test_should_retry_status_by_idempotency(self, method, idempotent, status, retried):
+        policy = RetryPolicy()
+        assert policy.should_retry(1, method, response=_resp(status), idempotent=idempotent) is retried
+
+    @pytest.mark.parametrize(
+        ("error", "retried"),
+        [
+            (httpx.ConnectError("refused"), True),
+            (httpx.ConnectTimeout("slow connect"), True),
+            (httpx.PoolTimeout("pool"), True),
+            (httpx.ReadTimeout("slow read"), False),
+            (httpx.RemoteProtocolError("disconnected"), False),
+        ],
+    )
+    def test_should_retry_post_errors_only_if_not_sent(self, error, retried):
+        assert RetryPolicy().should_retry(1, "POST", error=error) is retried
+
+    def test_429_not_retried_when_excluded_from_statuses(self):
+        assert not RetryPolicy(retry_statuses={503}).should_retry(1, "POST", response=_resp(429))
+
     def test_backoff_without_jitter_doubles_and_caps(self):
         policy = RetryPolicy(jitter=False, backoff_factor=0.5, max_backoff=3)
         assert [policy.get_delay(n) for n in range(1, 6)] == [0.5, 1.0, 2.0, 3.0, 3.0]
@@ -118,13 +150,14 @@ class TestRetryPolicy:
 
     @pytest.mark.parametrize(
         ("value", "expected"),
-        [(None, None), ("", None), ("0", 0.0), ("2.5", 2.5), ("-3", 0.0), ("garbage", None)],
+        [(None, None), ("", None), ("0", 0.0), ("2.5", 2.5), (" 4 ", 4.0), ("-3", 0.0), ("garbage", None)],
     )
     def test_parse_retry_after(self, value, expected):
-        assert _parse_retry_after(value) == expected
+        headers = {} if value is None else {"Retry-After": value}
+        assert _parse_retry_after(_resp(429, **headers)) == expected
 
     def test_parse_retry_after_past_date_is_zero(self):
-        assert _parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
+        assert _parse_retry_after(_resp(503, **{"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"})) == 0.0
 
 
 class TestClientConfiguration:
@@ -248,14 +281,29 @@ class TestSyncClientRetries:
         assert route.call_count == 1
 
     @respx.mock
+    def test_post_waits_retry_after_on_429_but_not_5xx(self, mock_private_key, sleeps):
+        route = respx.post(URL).mock(
+            side_effect=[Response(429, headers={"Retry-After": "2"}), Response(502), Response(200, json={})]
+        )
+        client = self._client(mock_private_key, max_attempts=5, jitter=False)
+
+        with pytest.raises(ServerError):
+            client.post("/v1/assets", json={})
+
+        assert route.call_count == 2
+        assert sleeps == [2.0]
+
+    @respx.mock
     def test_custom_policy_subclass(self, mock_private_key, sleeps):
         """A subclass can override should_retry/get_delay, and sees the HTTP method."""
         seen = []
 
         class OnlyGets(RetryPolicy):
-            def should_retry(self, attempt, method, response=None, error=None):
-                seen.append((attempt, method))
-                return method == "GET" and super().should_retry(attempt, method, response=response, error=error)
+            def should_retry(self, attempt, method, response=None, error=None, *, idempotent=None):
+                seen.append((attempt, method, idempotent))
+                return method == "GET" and super().should_retry(
+                    attempt, method, response=response, error=error, idempotent=idempotent
+                )
 
             def get_delay(self, attempt, response=None):
                 return 0.01 * attempt
@@ -268,7 +316,7 @@ class TestSyncClientRetries:
         with pytest.raises(ServerError):
             client.request("post", "/v1/assets", json={})
 
-        assert seen == [(1, "GET"), (1, "POST")]
+        assert seen == [(1, "GET", True), (1, "POST", False)]
         assert post.call_count == 1
         assert sleeps == [0.01]
 

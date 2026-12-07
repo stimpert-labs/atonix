@@ -23,7 +23,7 @@ An **unofficial**, type-safe Python client for the Prometheus APM (formerly Aton
 The `atonix` library provides a developer-friendly interface to interact with Prometheus APM (formerly AtonixOI) Assets, Issues, Models, and Process Data. It is built with modern Python practices in mind, featuring:
 
 - **Type Safety**: Typed responses using [Pydantic v2](https://docs.pydantic.dev/).
-- **Automatic Retries**: Built-in retries for transient errors (429, 5xx, network) with jittered backoff and `Retry-After` support, configurable with `RetryPolicy`.
+- **Automatic Retries**: Built-in retries for transient errors (429, 5xx, network) with jittered backoff and `Retry-After` support, configurable with `RetryPolicy`, without ever replaying a request that may have created something.
 - **Lightweight**: Minimal dependencies.
 - **Request Signing**: RSA-based authentication helper built-in.
 - **Convenient**: Support for environment-based configuration.

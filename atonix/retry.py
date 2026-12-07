@@ -8,6 +8,7 @@ import random
 import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -16,8 +17,25 @@ DEFAULT_RETRY_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 """HTTP statuses retried by default: rate limiting and transient server errors."""
 
 
-def _parse_retry_after(value: str | None) -> float | None:
-    """Return the delay in seconds from a ``Retry-After`` header (delta-seconds or HTTP-date), or ``None``."""
+IDEMPOTENT_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+"""Methods RFC 9110 defines as idempotent: sending one twice has the same effect as once."""
+
+# Statuses that mean the server rejected the request without processing it, so retrying is safe
+# for any method.
+_UNPROCESSED_STATUSES = frozenset({429})
+
+# Errors raised before the request reached the server, so retrying them can't duplicate anything.
+_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def _is_idempotent(method: str, idempotent: bool | None) -> bool:
+    """Resolve a request's ``idempotent`` flag, defaulting from its HTTP method."""
+    return method.upper() in IDEMPOTENT_METHODS if idempotent is None else idempotent
+
+
+def _parse_retry_after(response: httpx.Response) -> float | None:
+    """Seconds to wait from a ``Retry-After`` header (delta-seconds or HTTP-date), or ``None``."""
+    value = response.headers.get("Retry-After")
     if not value:
         return None
     value = value.strip()
@@ -29,6 +47,8 @@ def _parse_retry_after(value: str | None) -> float | None:
         when = parsedate_to_datetime(value)
     except (TypeError, ValueError):
         return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
     return max(0.0, when.timestamp() - time.time())
 
 
@@ -39,6 +59,12 @@ class RetryPolicy:
     Pass one to ``AtonixClient(retry=...)`` or ``AsyncAtonixClient(retry=...)``. The defaults
     retry 429 and 5xx responses and network errors up to 3 attempts in total, waiting a
     jittered exponential backoff between them, or the server's ``Retry-After`` when it sends one.
+
+    A request that isn't idempotent (a ``POST`` that creates something, by default) is never
+    sent again once the server may have acted on it: it is retried only after a 429 or a failed
+    connection, which the server never processed. A 5xx, read timeout or dropped connection is
+    retried only for idempotent requests. See ``AtonixClient.request`` for how a request's
+    ``idempotent`` flag is set.
 
     The wait before retry ``n`` (``n = 1`` after the first failed attempt) is
     ``min(max_backoff, backoff_factor * 2 ** (n - 1))``. With ``jitter`` on (the default) a
@@ -88,23 +114,35 @@ class RetryPolicy:
         method: str,
         response: httpx.Response | None = None,
         error: Exception | None = None,
+        *,
+        idempotent: bool | None = None,
     ) -> bool:
         """Decide whether to retry after a failed attempt.
 
         Args:
             attempt: The number of the attempt that just failed, starting at 1.
-            method: The request's HTTP method, upper-case. The default policy doesn't use it.
+            method: The request's HTTP method, upper-case.
             response: The error response, when the server answered.
             error: The transport error (an ``httpx.RequestError``), when it didn't.
+            idempotent: Whether the request is safe to send more than once. ``None`` decides
+                from ``method`` (GET, HEAD, OPTIONS, PUT and DELETE are). The client always
+                passes the request's resolved value.
 
         Returns:
             True to retry, False to raise the error now.
         """
         if attempt >= self.max_attempts:
             return False
+        safe_to_repeat = _is_idempotent(method, idempotent)
         if response is not None:
-            return response.status_code in self.retry_statuses
-        return self.retry_network_errors
+            if response.status_code not in self.retry_statuses:
+                return False
+            # A 5xx can come back after the server already acted on the request.
+            return safe_to_repeat or response.status_code in _UNPROCESSED_STATUSES
+        if not self.retry_network_errors:
+            return False
+        # A read timeout or dropped connection can happen after the server processed the request.
+        return safe_to_repeat or isinstance(error, _NOT_SENT_ERRORS)
 
     def get_delay(self, attempt: int, response: httpx.Response | None = None) -> float:
         """Return how many seconds to wait before the next attempt.
@@ -114,7 +152,7 @@ class RetryPolicy:
             response: The error response, when the server answered.
         """
         if self.respect_retry_after and response is not None:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = _parse_retry_after(response)
             if retry_after is not None:
                 return min(retry_after, self.max_retry_after)
         delay = min(self.max_backoff, self.backoff_factor * 2.0 ** (attempt - 1))
