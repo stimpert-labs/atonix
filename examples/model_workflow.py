@@ -13,7 +13,7 @@ import logging
 import os
 
 from atonix import AtonixClient
-from atonix.object_models.models import Model
+from atonix.object_models.models import Model, ModelConfiguration
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -30,6 +30,9 @@ def main():
         return
 
     model_id = os.getenv("MODEL_ID")
+    if not model_id:
+        logger.error("Set MODEL_ID to the ID of a model to inspect.")
+        return
 
     logger.info("--- 1. Simple Retrieval ---")
     # Get basic model info (if you just want the object wrapper)
@@ -43,10 +46,12 @@ def main():
 
     logger.info(f"Model: {full_model.model_id}")
 
-    if full_model.config:
-        logger.info(f"Config Active: {full_model.config.active}")
-        if full_model.config.tag:
-            logger.info(f"Target Tag: {full_model.config.tag.name} ({full_model.config.tag.tag_id})")
+    config = full_model.config
+    if config:
+        logger.info(f"Config Active: {config.active}")
+        # Only standard models have a target tag; external models don't.
+        if isinstance(config, ModelConfiguration) and config.tag:
+            logger.info(f"Target Tag: {config.tag.name} ({config.tag.tag_id})")
 
     if full_model.alert_state:
         logger.info(f"Current Alert State Active: {full_model.alert_state.active}")
@@ -62,7 +67,7 @@ def main():
     # Useful if you have a list of light objects and want details for one
 
     # Simulate a lightweight model object (e.g. from a list)
-    light_model = Model(Id=model_id, Name="My Model")
+    light_model = Model(model_id=model_id, name="My Model")
 
     # Hydrate it
     updated_model = client.models.get_model(light_model, include_state=True)

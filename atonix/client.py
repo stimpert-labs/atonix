@@ -130,7 +130,7 @@ def _exception_for_code(code: int | str | None) -> type[AtonixError]:
     return APIError
 
 
-def _is_false(value: Any) -> bool:
+def _is_false(value: object) -> bool:
     """Whether a body's ``Success`` flag says the request failed (``false`` or ``"false"``)."""
     return value is False or (isinstance(value, str) and value.lower() == "false")
 
@@ -142,8 +142,9 @@ def _body_error(data: Any) -> tuple[str, int | str | None] | None:
     results = data.get("Results")
     if not results or not isinstance(results, list) or not isinstance(results[0], dict):
         return None
-    err = results[0]
-    return err.get("Message") or _UNKNOWN_ERROR, err.get("Code")
+    message = results[0].get("Message")
+    code = results[0].get("Code")
+    return (str(message) if message else _UNKNOWN_ERROR), (code if isinstance(code, (int, str)) else None)
 
 
 def _parse_retry_after(response: httpx.Response) -> float | None:

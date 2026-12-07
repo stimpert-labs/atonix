@@ -113,7 +113,9 @@ class TestHTTPStatusErrors:
 
         with pytest.raises(RateLimitError) as excinfo:
             mock_client.get("/v1/assets")
-        assert 100 < excinfo.value.retry_after <= 120
+        retry_after = excinfo.value.retry_after
+        assert retry_after is not None
+        assert 100 < retry_after <= 120
 
     @pytest.mark.parametrize("header", [None, "soon"])
     @respx.mock

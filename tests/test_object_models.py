@@ -65,7 +65,7 @@ class TestAPIResponse:
             ],
         }
 
-        response = APIResponse[Asset](**data)
+        response = APIResponse[Asset].model_validate(data)
 
         assert response.success is True
         assert response.status_code == 200
@@ -77,7 +77,7 @@ class TestAPIResponse:
         """APIResponse should handle empty results."""
         data = {"Success": True, "StatusCode": 200, "Count": 0, "Type": "Asset", "Results": []}
 
-        response = APIResponse[Asset](**data)
+        response = APIResponse[Asset].model_validate(data)
 
         assert response.success is True
         assert response.count == 0
@@ -87,7 +87,7 @@ class TestAPIResponse:
         """APIResponse should handle missing Count field."""
         data = {"Success": True, "StatusCode": 200, "Type": "Asset", "Results": []}
 
-        response = APIResponse[Asset](**data)
+        response = APIResponse[Asset].model_validate(data)
 
         assert response.count is None
 
@@ -107,7 +107,7 @@ class TestAssetModel:
             "ChangeDate": "2024-01-15T12:00:00.000Z",
         }
 
-        asset = Asset(**data)
+        asset = Asset.model_validate(data)
 
         assert asset.id == "00000000-0000-0000-0000-000000000001"
         assert asset.abbrev == "TestAsset"
@@ -126,7 +126,7 @@ class TestAssetModel:
             "ChangeDate": "2024-01-15T12:00:00.000Z",
         }
 
-        asset = Asset(**data)
+        asset = Asset.model_validate(data)
 
         assert asset.parent_id is None
 
@@ -142,7 +142,7 @@ class TestAssetModel:
             "ChangeDate": None,
         }
 
-        asset = Asset(**data)
+        asset = Asset.model_validate(data)
 
         assert asset.create_date is None
         assert asset.change_date is None
@@ -162,7 +162,7 @@ class TestIssueModels:
         """BareIssue should parse minimal issue reference."""
         data = {"Id": "11111111-1111-1111-1111-111111111111", "Title": "Test Issue Title"}
 
-        issue = BareIssue(**data)
+        issue = BareIssue.model_validate(data)
 
         assert issue.id == "11111111-1111-1111-1111-111111111111"
         assert issue.title == "Test Issue Title"
@@ -182,7 +182,7 @@ class TestIssueModels:
             "ChangeDate": "2024-01-15T12:00:00.000Z",
         }
 
-        issue = Issue(**data)
+        issue = Issue.model_validate(data)
 
         assert issue.id == "11111111-1111-1111-1111-111111111111"
         assert issue.issue_status == "Open"
@@ -218,7 +218,7 @@ class TestIssueModels:
         """IssueKeyword should parse keyword description."""
         data = {"KeywordDesc": "CriticalPump"}
 
-        keyword = IssueKeyword(**data)
+        keyword = IssueKeyword.model_validate(data)
 
         assert keyword.keyword_desc == "CriticalPump"
 
@@ -230,7 +230,7 @@ class TestModelModels:
         """Model should parse model reference."""
         data = {"Id": "22222222-2222-2222-2222-222222222222", "Name": "Pump Vibration Model"}
 
-        model = Model(**data)
+        model = Model.model_validate(data)
 
         assert model.model_id == "22222222-2222-2222-2222-222222222222"
         assert model.name == "Pump Vibration Model"
@@ -251,7 +251,7 @@ class TestModelModels:
             "ModelMaintenance": False,
         }
 
-        state = AlertState(**data)
+        state = AlertState.model_validate(data)
 
         assert state.active is True
         assert "HHA" in state.active_alerts
@@ -277,7 +277,7 @@ class TestModelModels:
             "ModelMaintenance": False,
         }
 
-        state = AlertState(**data)
+        state = AlertState.model_validate(data)
 
         assert state.model_id == "22222222-2222-2222-2222-222222222222"
         assert state.asset_id == "00000000-0000-0000-0000-000000000001"
@@ -306,7 +306,7 @@ class TestModelConfiguration:
         }
 
         # Should not raise validation error
-        config = ModelConfiguration(**data)
+        config = ModelConfiguration.model_validate(data)
 
         # Verify null values were converted to empty lists
         assert config.method_types == []
@@ -328,7 +328,7 @@ class TestModelConfiguration:
             "OpModeTypes": ["Steady State", "Transient"],
         }
 
-        config = ModelConfiguration(**data)
+        config = ModelConfiguration.model_validate(data)
 
         # Verify populated lists are preserved
         assert len(config.method_types) == 1
@@ -348,7 +348,7 @@ class TestProcessDataModels:
             "AssetId": "00000000-0000-0000-0000-000000000001",
         }
 
-        server = Server(**data)
+        server = Server.model_validate(data)
 
         assert server.server_id == "33333333-3333-3333-3333-333333333333"
         assert server.name == "Plant Data Server"
@@ -357,7 +357,7 @@ class TestProcessDataModels:
         """Archive should parse archive info."""
         data = {"Name": "1min", "Interval": 60}
 
-        archive = Archive(**data)
+        archive = Archive.model_validate(data)
 
         assert archive.name == "1min"
         assert archive.interval == 60

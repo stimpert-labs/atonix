@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also subclass `ValueError` for backward compatibility. (#14)
 
 ### Changed
+- CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
+  `examples/` and `scripts/` as well as the package. Run it locally with `uv run ty check`.
 - An error reported inside an HTTP 200 response (`"Success": false`) is mapped exactly like an HTTP
   status: a 429 code raises `RateLimitError` and a 5xx code raises `ServerError`. Previously only
   401, 403 and 404 were mapped, and anything else was a plain `APIError`. (#14)
@@ -34,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     was `APIError`, which is still caught.
 
   As a result, `get_model(strict=True)` now raises only `AtonixError`, as documented.
+
+### Fixed
+- `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised
+  `TypeError`. Other examples now handle unset environment variables, optional fields, and external
+  model configurations instead of failing on them.
 
 ## [0.10.0] - 2026-12-04
 
