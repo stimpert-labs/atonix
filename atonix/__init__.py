@@ -42,6 +42,7 @@ from atonix.exceptions import (
     QuerySizeError,
     RateLimitError,
     ServerError,
+    TagDataError,
 )
 from atonix.issues import AsyncIssues, Issues
 from atonix.models import AsyncModels, Models
@@ -72,6 +73,7 @@ __all__ = [  # noqa: RUF022
     "RateLimitError",
     "ServerError",
     "QuerySizeError",
+    "TagDataError",
     "__author__",
     "__copyright__",
     "__license__",

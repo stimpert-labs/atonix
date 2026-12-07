@@ -1,5 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Copyright (c) 2023-2026 Kolton Stimpert
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from atonix.object_models.processdata import TagData
+
+
 class AtonixError(Exception):
     """Base exception for all Atonix library errors."""
 
@@ -79,3 +87,23 @@ class QuerySizeError(AtonixError, ValueError):
             f"Query size exceeds limit of {limit} points: {tag_count} tags x "
             f"{timestamps_per_tag:.0f} timestamps per tag = {self.total_points:.0f} points."
         )
+
+
+class TagDataError(APIError):
+    """
+    Raised by ``get_data_for_range(..., raise_on_tag_error=True)`` when the API reports a failure for one or more tags.
+
+    The query as a whole succeeded, but ``/v1/processdata/query`` reports success per tag,
+    and at least one tag came back with a non-2xx ``HttpCode``.
+
+    Attributes:
+        failures: The failed tags' ``TagData`` entries, each with ``tag_id``, ``http_code`` and ``error``.
+        results: Every tag's ``TagData``, failed and successful, as ``get_data_for_range`` would
+            have returned them, so the successful series aren't lost.
+    """
+
+    def __init__(self, failures: list[TagData], results: list[TagData]):
+        self.failures = failures
+        self.results = results
+        details = "; ".join(f"{t.tag_id}: HTTP {t.http_code}" + (f" ({t.error})" if t.error else "") for t in failures)
+        super().__init__(f"Process data read failed for {len(failures)} of {len(results)} tag(s): {details}")

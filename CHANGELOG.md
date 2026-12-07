@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `TagData.ok`: `False` when the API reported a non-2xx `http_code` for that tag. (#99)
+- `get_data_for_range` (sync and async) takes `raise_on_tag_error`. When `True`, a read in which
+  any tag failed raises the new `TagDataError` (an `APIError`), whose `failures` lists every failed
+  tag with its `tag_id`, `http_code` and `error`, and whose `results` keeps all the data. The
+  default (`False`) keeps the existing behavior: failed tags are logged and returned. (#99)
+- The process data guide documents the per-tag error model. (#99)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

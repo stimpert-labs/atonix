@@ -12,6 +12,7 @@ catches it all. HTTP failures map to specific subclasses:
 | [`ServerError`][atonix.ServerError]                       | 5xx, after all retries                                          |
 | [`APIError`][atonix.APIError]                             | Other non-success responses and network failures                |
 | [`QuerySizeError`][atonix.QuerySizeError]                 | A process data read over the point limit with `chunk=False`     |
+| [`TagDataError`][atonix.TagDataError]                     | A process data read where some tags failed, with `raise_on_tag_error=True` ([details](process-data.md#per-tag-errors)) |
 
 ```python
 from atonix import AtonixError, NotFoundError

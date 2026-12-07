@@ -18,3 +18,5 @@ All exceptions derive from [`AtonixError`][atonix.AtonixError]. See
 ::: atonix.APIError
 
 ::: atonix.QuerySizeError
+
+::: atonix.TagDataError

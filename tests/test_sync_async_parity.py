@@ -407,6 +407,32 @@ SCENARIOS = [
         routes=[("GET", f"/v1/processdata/servers/{SERVER_ID}/archives", [ok(make_archives(4))])],
     ),
     Scenario(
+        "process_data.get_data_for_range raise_on_tag_error",
+        "process_data",
+        "get_data_for_range",
+        (SERVER_ID, AFTER, AFTER + timedelta(hours=1), [TAG_ID, "tag-2"], "1min"),
+        {"raise_on_tag_error": True},
+        routes=[
+            ("GET", f"/v1/processdata/servers/{SERVER_ID}/archives", [ok(make_archives(4))]),
+            (
+                "POST",
+                "/v1/processdata/query",
+                [
+                    Response(
+                        200,
+                        json=make_api_response(
+                            [
+                                {"TagId": TAG_ID, "HttpCode": 200, "Data": {"Timestamps": [], "Values": []}},
+                                {"TagId": "tag-2", "HttpCode": 403, "Error": "Forbidden"},
+                            ]
+                        ),
+                    )
+                ],
+            ),
+        ],
+        requests=2,
+    ),
+    Scenario(
         "process_data.get_data_for_range bad range",
         "process_data",
         "get_data_for_range",

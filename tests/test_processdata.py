@@ -10,7 +10,8 @@ import pytest
 import respx
 from httpx import Response
 
-from atonix.exceptions import AtonixError, QuerySizeError
+from atonix.client import AsyncAtonixClient
+from atonix.exceptions import APIError, AtonixError, QuerySizeError, TagDataError
 from atonix.object_models.processdata import Server, Tag, TagData
 from atonix.processdata import (
     _READ_CHUNK_LIMIT,
@@ -22,6 +23,7 @@ from atonix.processdata import (
 from tests.conftest import (
     BASE_URL,
     make_api_response,
+    make_archives,
     make_servers,
     make_tag,
     make_tags,
@@ -701,3 +703,182 @@ class TestMergeTagResults:
         assert merged[1].statuses == [0, 0, 1]
         # Inputs are not mutated.
         assert chunk_a[0].timestamps == [t0, t1]
+
+
+class TestTagErrors:
+    """Per-tag failures from /v1/processdata/query: TagData.ok and raise_on_tag_error (#99)."""
+
+    SERVER_ID = "33333333-3333-3333-3333-333333333333"
+    GOOD = "44444444-4444-4444-4444-444444444444"
+    BAD = "55555555-5555-5555-5555-555555555555"
+    FORBIDDEN = "66666666-6666-6666-6666-666666666666"
+    START = datetime(2024, 1, 15, tzinfo=UTC)
+    END = datetime(2024, 1, 15, 1, tzinfo=UTC)
+
+    @staticmethod
+    def _query_side_effect(failures: dict[str, tuple[int, str | None]]):
+        """Echo query results, failing the tags in ``failures`` with (HttpCode, Error)."""
+
+        def side_effect(request):
+            payload = json.loads(request.content)
+            results = []
+            for tag_id in payload["TagIds"]:
+                if tag_id in failures:
+                    code, error = failures[tag_id]
+                    results.append({"TagId": tag_id, "HttpCode": code, "Error": error})
+                else:
+                    results.append(
+                        {
+                            "TagId": tag_id,
+                            "HttpCode": 200,
+                            "Data": {"Timestamps": [payload["Start"]], "Values": [1.0], "Statuses": [0]},
+                        }
+                    )
+            return Response(200, json={"Success": True, "StatusCode": 200, "Results": results})
+
+        return side_effect
+
+    def _mock(self, failures: dict[str, tuple[int, str | None]]) -> respx.Route:
+        respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            return_value=Response(200, json=make_api_response(make_archives(4)))
+        )
+        return respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=self._query_side_effect(failures))
+
+    @pytest.mark.parametrize(
+        ("http_code", "ok"),
+        [(None, True), (200, True), (204, True), (299, True), (199, False), (300, False), (404, False), (500, False)],
+    )
+    def test_ok(self, http_code, ok):
+        assert TagData(tag_id="t", http_code=http_code).ok is ok
+
+    def test_ok_is_not_serialized(self):
+        assert "ok" not in TagData(tag_id="t", http_code=404).model_dump()
+
+    @respx.mock
+    def test_default_returns_failed_tags(self, mock_client):
+        self._mock({self.BAD: (404, "Tag not found")})
+
+        result = ProcessData(mock_client).get_data_for_range(
+            self.SERVER_ID, self.START, self.END, [self.GOOD, self.BAD], "1min"
+        )
+
+        assert [r.ok for r in result] == [True, False]
+        assert result[1].http_code == 404
+        assert result[1].error == "Tag not found"
+        assert result[1].timestamps is None
+
+    @respx.mock
+    def test_raise_on_tag_error_lists_every_failure(self, mock_client):
+        self._mock({self.BAD: (404, "Tag not found"), self.FORBIDDEN: (403, None)})
+
+        with pytest.raises(TagDataError) as exc_info:
+            ProcessData(mock_client).get_data_for_range(
+                self.SERVER_ID,
+                self.START,
+                self.END,
+                [self.BAD, self.GOOD, self.FORBIDDEN],
+                "1min",
+                raise_on_tag_error=True,
+            )
+
+        err = exc_info.value
+        assert [(f.tag_id, f.http_code, f.error) for f in err.failures] == [
+            (self.BAD, 404, "Tag not found"),
+            (self.FORBIDDEN, 403, None),
+        ]
+        assert [r.tag_id for r in err.results] == [self.BAD, self.GOOD, self.FORBIDDEN]
+        assert err.results[1].values == [1.0]
+        assert str(err) == (
+            f"Process data read failed for 2 of 3 tag(s): {self.BAD}: HTTP 404 (Tag not found); "
+            f"{self.FORBIDDEN}: HTTP 403"
+        )
+        assert isinstance(err, APIError)
+        assert isinstance(err, AtonixError)
+
+    @respx.mock
+    def test_raise_on_tag_error_passes_when_all_ok(self, mock_client):
+        self._mock({})
+
+        result = ProcessData(mock_client).get_data_for_range(
+            self.SERVER_ID, self.START, self.END, [self.GOOD], "1min", raise_on_tag_error=True
+        )
+
+        assert len(result) == 1
+        assert result[0].ok
+
+    @respx.mock
+    def test_missing_http_code_is_not_an_error(self, mock_client):
+        respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            return_value=Response(200, json=make_api_response(make_archives(4)))
+        )
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(
+            return_value=Response(200, json={"Success": True, "StatusCode": 200, "Results": [{"TagId": self.GOOD}]})
+        )
+
+        result = ProcessData(mock_client).get_data_for_range(
+            self.SERVER_ID, self.START, self.END, [self.GOOD], "1min", raise_on_tag_error=True
+        )
+
+        assert result[0].http_code is None
+
+    @respx.mock
+    def test_chunked_read_reports_each_failed_tag_once(self, mock_client):
+        """A tag failing in every time window is listed once, after the chunks are merged."""
+        route = self._mock({self.BAD: (404, "Tag not found")})
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+
+        with pytest.raises(TagDataError) as exc_info:
+            ProcessData(mock_client).get_data_for_range(
+                self.SERVER_ID,
+                start,
+                start + timedelta(days=200),
+                [self.GOOD, self.BAD],
+                "1min",
+                raise_on_tag_error=True,
+            )
+
+        assert route.call_count > 1
+        assert [f.tag_id for f in exc_info.value.failures] == [self.BAD]
+
+    @respx.mock
+    def test_chunked_read_reports_failure_in_a_later_window(self, mock_client):
+        """A tag that fails only in one chunk is still reported."""
+        calls = {"n": 0}
+        echo = self._query_side_effect({})
+        fail = self._query_side_effect({self.GOOD: (500, "historian timeout")})
+
+        def side_effect(request):
+            calls["n"] += 1
+            return fail(request) if calls["n"] == 2 else echo(request)
+
+        respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            return_value=Response(200, json=make_api_response(make_archives(4)))
+        )
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=side_effect)
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+
+        with pytest.raises(TagDataError) as exc_info:
+            ProcessData(mock_client).get_data_for_range(
+                self.SERVER_ID, start, start + timedelta(days=200), [self.GOOD], "1min", raise_on_tag_error=True
+            )
+
+        (failure,) = exc_info.value.failures
+        assert (failure.tag_id, failure.http_code, failure.error) == (self.GOOD, 500, "historian timeout")
+        assert failure.timestamps  # data from the windows that succeeded is kept
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_async_raise_on_tag_error(self, mock_private_key):
+        self._mock({self.BAD: (404, "Tag not found")})
+        async with AsyncAtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=1) as client:
+            result = await client.process_data.get_data_for_range(
+                self.SERVER_ID, self.START, self.END, [self.GOOD, self.BAD], "1min"
+            )
+            assert [r.ok for r in result] == [True, False]
+
+            with pytest.raises(TagDataError) as exc_info:
+                await client.process_data.get_data_for_range(
+                    self.SERVER_ID, self.START, self.END, [self.GOOD, self.BAD], "1min", raise_on_tag_error=True
+                )
+
+        assert [f.tag_id for f in exc_info.value.failures] == [self.BAD]

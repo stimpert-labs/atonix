@@ -76,6 +76,39 @@ servers, tags, and time-series reads and writes.
         print(series.tag_id, len(series.values))
     ```
 
+### Per-tag errors
+
+A read can succeed as a whole while some tags fail: the API reports a result per tag, with its
+own `http_code` and `error`. A tag ID that doesn't exist, or that you don't have access to, comes
+back as a `TagData` with a non-2xx `http_code` and no data. It is logged at ERROR, but it's
+still in the returned list, so check [`TagData.ok`][atonix.object_models.processdata.TagData.ok]
+before you use a series:
+
+```python
+for series in results:
+    if not series.ok:
+        print(f"{series.tag_id} failed: HTTP {series.http_code} {series.error}")
+        continue
+    print(series.tag_id, len(series.values))
+```
+
+Pass `raise_on_tag_error=True` to raise [`TagDataError`][atonix.TagDataError] instead when any tag
+fails. Its `failures` lists the failed tags, and `results` still holds every tag's data:
+
+```python
+from atonix import TagDataError
+
+try:
+    results = client.process_data.get_data_for_range(server_id, start, end, tag_ids, "1min", raise_on_tag_error=True)
+except TagDataError as e:
+    for failure in e.failures:
+        print(failure.tag_id, failure.http_code, failure.error)
+    results = [r for r in e.results if r.ok]
+```
+
+When a large read is split into sub-queries, a tag that fails in any of them is reported as
+failed, with the first error seen, and keeps the data from the sub-queries that worked.
+
 ### Large reads
 
 The API caps a single query at 250,000 tag × timestamp points. Bigger reads are split
