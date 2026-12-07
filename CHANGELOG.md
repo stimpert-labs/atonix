@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-07
+
 ### Added
 - `status_code`, `response_content` and a new `code` (the error code from the response body) are
   now on every `AtonixError`, not just `APIError`, so a handler that catches `AtonixError` can tell
@@ -270,7 +272,8 @@ First open-source release.
 ### Security
 - Bumped `cryptography` to a patched release.
 
-[Unreleased]: https://github.com/stimpert-labs/atonix/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/stimpert-labs/atonix/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/stimpert-labs/atonix/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stimpert-labs/atonix/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stimpert-labs/atonix/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stimpert-labs/atonix/compare/v0.7.0...v0.8.0
