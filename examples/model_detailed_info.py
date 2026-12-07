@@ -15,6 +15,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from atonix import AtonixClient
+from atonix.object_models.models import ModelConfiguration
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -83,7 +84,7 @@ def main():
         logger.info(f"  Configuration Type: {type(config).__name__}")
         logger.info(f"  Model Type: {config.model_type}")
 
-        if hasattr(config, "inputs"):
+        if isinstance(config, ModelConfiguration):
             logger.info(f"  Inputs: {len(config.inputs)}")
 
         # 6. Get recent actions
