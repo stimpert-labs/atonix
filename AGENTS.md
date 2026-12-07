@@ -73,6 +73,7 @@ atonix/
 ### 4. Tooling
 - **Dependency Management**: `uv`
 - **Linting/Formatting**: `ruff`
+- **Type Checking**: `ty` (`uv run ty check`; covers the package, tests, examples and scripts)
 - **Documentation**: MkDocs + Material + mkdocstrings (`mkdocs.yml`, pages in `docs/`)
 - **Testing**: `pytest` with `responses` for HTTP mocking
 

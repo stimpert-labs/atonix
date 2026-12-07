@@ -439,7 +439,7 @@ class TestGetDataForRangeEdgeCases:
             span = datetime.fromisoformat(payload["End"]) - datetime.fromisoformat(payload["Start"])
             assert (span.total_seconds() / 60 + 1) * len(payload["TagIds"]) <= _READ_CHUNK_LIMIT
         assert [r.tag_id for r in result] == tag_ids
-        assert all(r.timestamps[0] == start and r.timestamps[-1] == end for r in result)
+        assert all(r.timestamps and r.timestamps[0] == start and r.timestamps[-1] == end for r in result)
 
     @respx.mock
     def test_query_too_large_chunks_by_time_and_merges(self, mock_client):
