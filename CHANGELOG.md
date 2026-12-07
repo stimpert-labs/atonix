@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NoResultsError` (a `NotFoundError`) for a single-item lookup that comes back empty, and
   `UnexpectedResponseError` (an `APIError`) for a success response with the wrong content. Both
   also subclass `ValueError` for backward compatibility. (#14)
+- `ProcessData.get_data_for_range` (sync and async) accepts an `Archive` object as `archive`, as
+  well as an archive name. An `Archive` carries its interval, so no lookup is needed. (#25)
 - `RetryPolicy`, passed to `AtonixClient` / `AsyncAtonixClient` as `retry`, configures retries:
   `max_attempts`, `backoff_factor`, `max_backoff`, `jitter`, `retry_statuses`,
   `retry_network_errors`, `respect_retry_after` and `max_retry_after`. `RetryPolicy.disabled()`
@@ -49,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     was `APIError`, which is still caught.
 
   As a result, `get_model(strict=True)` now raises only `AtonixError`, as documented.
+- `get_data_for_range` caches archive intervals per server on the client. The first read from a
+  server fetches its archive list; later reads from that server, for any of its archives, skip
+  the lookup, so bulk reads send half as many requests. An archive name missing from the cache
+  triggers a fresh lookup before `NoResultsError` is raised. (#25)
 - Retry waits now use full jitter by default: a random time between 0 and the exponential
   backoff (1s, 2s, ...), instead of exactly that backoff. (#9)
 - A 429 or 5xx response with a `Retry-After` header waits as long as the header says (capped at
