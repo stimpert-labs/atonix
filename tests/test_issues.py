@@ -375,3 +375,47 @@ class TestResolutionStatuses:
         assert len(result) == 2
         assert all(isinstance(s, IssueResolutionStatus) for s in result)
         assert route.calls.last.request.url.params["categoryId"] == "5"
+
+
+class TestSetCauseTypes:
+    """Tests for Issues.set_cause_types() (PATCH /v1/issues/{id}/issuecausetypes)."""
+
+    ISSUE_ID = "11111111-1111-1111-1111-111111111111"
+
+    @respx.mock
+    def test_sends_cause_types_as_array_body(self, mock_client):
+        route = respx.patch(f"{BASE_URL}/v1/issues/{self.ISSUE_ID}/issuecausetypes").mock(
+            return_value=Response(200, json=make_api_response([]))
+        )
+
+        result = Issues(mock_client).set_cause_types(self.ISSUE_ID, ["Wear and Tear", "Operator Error"])
+
+        assert result is None
+        assert route.call_count == 1
+        assert json.loads(route.calls.last.request.content) == ["Wear and Tear", "Operator Error"]
+
+    @respx.mock
+    def test_empty_list_clears_cause_types(self, mock_client):
+        """Unlike delete_keywords, an empty list is sent: it replaces the cause types with none."""
+        route = respx.patch(f"{BASE_URL}/v1/issues/{self.ISSUE_ID}/issuecausetypes").mock(
+            return_value=Response(200, json=make_api_response([]))
+        )
+
+        Issues(mock_client).set_cause_types(self.ISSUE_ID, [])
+
+        assert json.loads(route.calls.last.request.content) == []
+
+    @respx.mock
+    def test_accepts_empty_response_body(self, mock_client):
+        respx.patch(f"{BASE_URL}/v1/issues/{self.ISSUE_ID}/issuecausetypes").mock(return_value=Response(204))
+
+        Issues(mock_client).set_cause_types(self.ISSUE_ID, ["Wear and Tear"])
+
+    @respx.mock
+    def test_error_is_raised(self, mock_client):
+        respx.patch(f"{BASE_URL}/v1/issues/{self.ISSUE_ID}/issuecausetypes").mock(
+            return_value=Response(400, json={"Results": [{"Message": "Unknown cause type", "Code": 400}]})
+        )
+
+        with pytest.raises(APIError, match="Unknown cause type"):
+            Issues(mock_client).set_cause_types(self.ISSUE_ID, ["Nope"])

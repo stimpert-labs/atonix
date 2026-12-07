@@ -7,12 +7,12 @@ import math
 import os
 from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, call, find, single
 from atonix.exceptions import QuerySizeError
 from atonix.object_models.common import APIResponse
-from atonix.object_models.processdata import Archive, Server, Tag, TagData
+from atonix.object_models.processdata import Archive, Server, Tag, TagData, TagRecord
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +292,30 @@ def _data_for_range(
     return _merge_tag_results(tag_ids, chunk_results)
 
 
+_RECORD_MODES = ("previous", "next")
+
+
+def _adjacent_record(
+    server_id: str, tag_ids: list[str], timestamp: datetime, archive: str, mode: str
+) -> Op[list[TagRecord]]:
+    if mode not in _RECORD_MODES:
+        raise ValueError(f"mode must be 'previous' or 'next', not {mode!r}")
+    payload = {
+        "ServerId": server_id,
+        "Archive": archive,
+        "TagIds": tag_ids,
+        "Timestamp": timestamp.isoformat(),
+        "Mode": mode,
+    }
+    logger.debug("Querying %s archive record for %d tags at %s", mode, len(tag_ids), timestamp)
+    data = yield from call("POST", "/v1/processdata/query/archiverecord", json=payload)
+    results = APIResponse[TagRecord](**data).results
+    for record in results:
+        if not record.ok:
+            logger.error("Failed to retrieve archive record for tag %s: Code %d", record.tag_id, record.http_code)
+    return results
+
+
 def _write_tag_data(server_id: str, archive: str, data: list[TagData]) -> Op[None]:
     logger.debug("Writing process data to server %s, archive %s", server_id, archive)
 
@@ -414,6 +438,37 @@ class ProcessData(BaseResource):
         """
         return self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk))
 
+    def get_adjacent_record(
+        self,
+        server_id: str,
+        tag_ids: list[str],
+        timestamp: datetime,
+        archive: str,
+        mode: Literal["previous", "next"] = "previous",
+    ) -> list[TagRecord]:
+        """
+        Find each tag's stored record just before or just after a reference time.
+
+        Useful for "last known value" lookups without guessing a query window. Like
+        ``get_data_for_range``, the API reports success per tag: a failed tag is logged and
+        returned with a non-2xx ``http_code`` and no data (check ``TagRecord.ok``).
+
+        Args:
+            server_id: The unique identifier (GUID) of the historian server.
+            tag_ids: List of tag GUIDs to look up.
+            timestamp: The reference time.
+            archive: Archive name to search (e.g., '1min', 'raw').
+            mode: ``"previous"`` (default) for the last record before ``timestamp``, or
+                ``"next"`` for the first record after it.
+
+        Returns:
+            A list of TagRecord objects, one per tag.
+
+        Raises:
+            ValueError: If ``mode`` is not ``"previous"`` or ``"next"``.
+        """
+        return self._run(_adjacent_record(server_id, tag_ids, timestamp, archive, mode))
+
     def write_tag_data(self, server_id: str, archive: str, data: list[TagData]) -> None:
         """
         Write time-series data back to Atonix.
@@ -530,6 +585,37 @@ class AsyncProcessData(AsyncBaseResource):
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
         """
         return await self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk))
+
+    async def get_adjacent_record(
+        self,
+        server_id: str,
+        tag_ids: list[str],
+        timestamp: datetime,
+        archive: str,
+        mode: Literal["previous", "next"] = "previous",
+    ) -> list[TagRecord]:
+        """
+        Find each tag's stored record just before or just after a reference time.
+
+        Useful for "last known value" lookups without guessing a query window. Like
+        ``get_data_for_range``, the API reports success per tag: a failed tag is logged and
+        returned with a non-2xx ``http_code`` and no data (check ``TagRecord.ok``).
+
+        Args:
+            server_id: The unique identifier (GUID) of the historian server.
+            tag_ids: List of tag GUIDs to look up.
+            timestamp: The reference time.
+            archive: Archive name to search (e.g., '1min', 'raw').
+            mode: ``"previous"`` (default) for the last record before ``timestamp``, or
+                ``"next"`` for the first record after it.
+
+        Returns:
+            A list of TagRecord objects, one per tag.
+
+        Raises:
+            ValueError: If ``mode`` is not ``"previous"`` or ``"next"``.
+        """
+        return await self._run(_adjacent_record(server_id, tag_ids, timestamp, archive, mode))
 
     async def write_tag_data(self, server_id: str, archive: str, data: list[TagData]) -> None:
         """

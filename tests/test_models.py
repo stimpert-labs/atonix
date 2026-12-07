@@ -311,3 +311,60 @@ class TestGetModel:
         result = Models(mock_client).get_model(model_id, include_state=True, strict=True)
 
         assert result.alert_state is not None
+
+
+class TestSpecFilters:
+    """Spec query params: changedAfter/changedBefore on /v1/models, includeInactive on /v1/models/actions."""
+
+    ASSET_ID = "00000000-0000-0000-0000-000000000001"
+    START = datetime(2024, 1, 1, tzinfo=UTC)
+    END = datetime(2024, 1, 31, tzinfo=UTC)
+
+    @respx.mock
+    def test_get_models_changed_filters(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/models").mock(return_value=Response(200, json=make_api_response([])))
+
+        list(Models(mock_client).get_models(self.ASSET_ID, changed_after=self.START, changed_before=self.END))
+
+        params = route.calls.last.request.url.params
+        assert params["changedAfter"] == "2024-01-01T00:00:00.000Z"
+        assert params["changedBefore"] == "2024-01-31T00:00:00.000Z"
+
+    @respx.mock
+    def test_get_models_omits_unset_filters(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/models").mock(return_value=Response(200, json=make_api_response([])))
+
+        list(Models(mock_client).get_models(self.ASSET_ID))
+
+        params = route.calls.last.request.url.params
+        assert "changedAfter" not in params
+        assert "changedBefore" not in params
+
+    @respx.mock
+    def test_get_models_filters_kept_across_pages(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/models").mock(
+            side_effect=[
+                Response(200, json=make_api_response(make_models(2))),
+                Response(200, json=make_api_response([])),
+            ]
+        )
+
+        list(Models(mock_client).get_models(self.ASSET_ID, take=2, changed_after=self.START))
+
+        assert [c.request.url.params["changedAfter"] for c in route.calls] == ["2024-01-01T00:00:00.000Z"] * 2
+
+    @respx.mock
+    def test_get_model_actions_by_asset_include_inactive(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/models/actions").mock(return_value=Response(200, json=make_api_response([])))
+
+        list(Models(mock_client).get_model_actions_by_asset(self.ASSET_ID, self.START, self.END, include_inactive=True))
+
+        assert route.calls.last.request.url.params["includeInactive"] == "true"
+
+    @respx.mock
+    def test_get_model_actions_by_asset_omits_include_inactive_by_default(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/models/actions").mock(return_value=Response(200, json=make_api_response([])))
+
+        list(Models(mock_client).get_model_actions_by_asset(self.ASSET_ID, self.START, self.END))
+
+        assert "includeInactive" not in route.calls.last.request.url.params

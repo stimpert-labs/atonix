@@ -11,7 +11,7 @@ import respx
 from httpx import Response
 
 from atonix.exceptions import AtonixError, QuerySizeError
-from atonix.object_models.processdata import Server, Tag, TagData
+from atonix.object_models.processdata import Server, Tag, TagData, TagRecord
 from atonix.processdata import (
     _READ_CHUNK_LIMIT,
     ProcessData,
@@ -701,3 +701,94 @@ class TestMergeTagResults:
         assert merged[1].statuses == [0, 0, 1]
         # Inputs are not mutated.
         assert chunk_a[0].timestamps == [t0, t1]
+
+
+class TestGetAdjacentRecord:
+    """Tests for ProcessData.get_adjacent_record() (POST /v1/processdata/query/archiverecord)."""
+
+    SERVER_ID = "33333333-3333-3333-3333-333333333333"
+    TAG_A = "44444444-4444-4444-4444-444444444444"
+    TAG_B = "55555555-5555-5555-5555-555555555555"
+    AT = datetime(2024, 1, 15, 12, 0, tzinfo=UTC)
+    URL = f"{BASE_URL}/v1/processdata/query/archiverecord"
+
+    def _response(self, results: list[dict]) -> Response:
+        return Response(200, json=make_api_response(results, type_name="TagDataArchiveRecordResult"))
+
+    @respx.mock
+    def test_sends_spec_payload(self, mock_client):
+        route = respx.post(self.URL).mock(return_value=self._response([]))
+
+        ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A, self.TAG_B], self.AT, "1min")
+
+        assert json.loads(route.calls.last.request.content) == {
+            "ServerId": self.SERVER_ID,
+            "Archive": "1min",
+            "TagIds": [self.TAG_A, self.TAG_B],
+            "Timestamp": "2024-01-15T12:00:00+00:00",
+            "Mode": "previous",
+        }
+
+    @respx.mock
+    def test_next_mode(self, mock_client):
+        route = respx.post(self.URL).mock(return_value=self._response([]))
+
+        ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "raw", mode="next")
+
+        assert json.loads(route.calls.last.request.content)["Mode"] == "next"
+
+    def test_invalid_mode_raises_without_request(self, mock_client):
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(self.URL)
+            with pytest.raises(ValueError, match="mode must be 'previous' or 'next'"):
+                ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "1min", mode="last")
+            assert not route.called
+
+    @respx.mock
+    def test_parses_records_and_per_tag_errors(self, mock_client, caplog):
+        respx.post(self.URL).mock(
+            return_value=self._response(
+                [
+                    {
+                        "TagId": self.TAG_A,
+                        "HttpCode": 200,
+                        "Data": {"Timestamp": "2024-01-15T11:59:00Z", "Value": 42.5, "Status": 0},
+                    },
+                    {"TagId": self.TAG_B, "HttpCode": 404, "Error": "Tag not found", "Data": None},
+                ]
+            )
+        )
+
+        with caplog.at_level("ERROR", logger="atonix.processdata"):
+            a, b = ProcessData(mock_client).get_adjacent_record(
+                self.SERVER_ID, [self.TAG_A, self.TAG_B], self.AT, "1min"
+            )
+
+        assert isinstance(a, TagRecord)
+        assert (a.tag_id, a.timestamp, a.value, a.status, a.ok) == (
+            self.TAG_A,
+            datetime(2024, 1, 15, 11, 59, tzinfo=UTC),
+            42.5,
+            0,
+            True,
+        )
+        assert (b.tag_id, b.http_code, b.error, b.timestamp, b.value, b.ok) == (
+            self.TAG_B,
+            404,
+            "Tag not found",
+            None,
+            None,
+            False,
+        )
+        assert f"Failed to retrieve archive record for tag {self.TAG_B}: Code 404" in caplog.text
+
+    @respx.mock
+    def test_api_failure_raises(self, mock_client):
+        respx.post(self.URL).mock(
+            return_value=Response(
+                200, json={"Success": False, "StatusCode": 400, "Results": [{"Message": "Bad archive", "Code": 400}]}
+            )
+        )
+
+        with pytest.raises(AtonixError, match="Bad archive"):
+            ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "nope")

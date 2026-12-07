@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `Issues.set_cause_types(issue_id, cause_types)` (and async) sets an issue's cause types,
+  replacing the existing ones (`PATCH /v1/issues/{issueId}/issuecausetypes`). (#98)
+- `ProcessData.get_adjacent_record(server_id, tag_ids, timestamp, archive, mode="previous")` (and
+  async) returns each tag's stored record just before or after a reference time
+  (`POST /v1/processdata/query/archiverecord`), as a new `TagRecord` model. (#98)
+- `Models.get_models` takes `changed_after` and `changed_before`, and
+  `Models.get_model_actions_by_asset` takes `include_inactive`, matching the spec. Sync and async.
+  (#98)
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

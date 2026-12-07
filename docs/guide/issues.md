@@ -1,7 +1,7 @@
 # Issues
 
 The [`Issues`][atonix.Issues] resource (`client.issues`) lists, creates, and updates issues and
-their keywords and discussion entries.
+their cause types, keywords, and discussion entries.
 
 ## Listing issues
 
@@ -92,6 +92,26 @@ aren't touched.
     )
 
     await client.issues.patch_issue(issue.id, IssuePatch(priority="Low"))
+    ```
+
+### Cause types
+
+[`set_cause_types`][atonix.Issues.set_cause_types] replaces all of an issue's cause types with
+the ones you pass. The current ones are on `Issue.issue_cause_type_descs`. Pass an empty list to
+clear them.
+
+=== "Sync"
+
+    ```python
+    issue = client.issues.get_issue("issue-guid")
+    client.issues.set_cause_types(issue.id, [*issue.issue_cause_type_descs, "Wear and Tear"])
+    ```
+
+=== "Async"
+
+    ```python
+    issue = await client.issues.get_issue("issue-guid")
+    await client.issues.set_cause_types(issue.id, [*issue.issue_cause_type_descs, "Wear and Tear"])
     ```
 
 ## Keywords and discussion

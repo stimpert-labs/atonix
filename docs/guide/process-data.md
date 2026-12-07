@@ -76,6 +76,45 @@ servers, tags, and time-series reads and writes.
         print(series.tag_id, len(series.values))
     ```
 
+### Last known value
+
+[`get_adjacent_record`][atonix.ProcessData.get_adjacent_record] finds each tag's stored record
+just before (`mode="previous"`, the default) or just after (`mode="next"`) a reference time, so
+you don't have to guess a query window. It returns one
+[`TagRecord`][atonix.object_models.processdata.TagRecord] per tag:
+
+=== "Sync"
+
+    ```python
+    from datetime import datetime, timezone
+
+    records = client.process_data.get_adjacent_record(
+        server_id=server.server_id,
+        tag_ids=[t.tag_id for t in tags],
+        timestamp=datetime.now(timezone.utc),
+        archive="raw",
+    )
+    for record in records:
+        if record.ok:
+            print(record.tag_id, record.timestamp, record.value)
+    ```
+
+=== "Async"
+
+    ```python
+    from datetime import datetime, timezone
+
+    records = await client.process_data.get_adjacent_record(
+        server_id=server.server_id,
+        tag_ids=[t.tag_id for t in tags],
+        timestamp=datetime.now(timezone.utc),
+        archive="raw",
+    )
+    ```
+
+As with range reads, a tag that fails comes back with a non-2xx `http_code`, an `error`, and no
+data, so check `record.ok`.
+
 ### Large reads
 
 The API caps a single query at 250,000 tag × timestamp points. Bigger reads are split
