@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- CI type-checks with [ty](https://docs.astral.sh/ty/) instead of mypy, and now covers `tests/`,
-  `examples/` and `scripts/` as well as the package. Run it locally with `uv run ty check`.
+- CI type-checks with [ty](https://docs.astral.sh/ty/), which covers `tests/`, `examples/` and
+  `scripts/` as well as the package. Run it locally with `uv run ty check`. mypy still runs on the
+  package alone (`uv run mypy atonix`) to keep it clean for downstream mypy users.
 
 ### Fixed
 - `examples/basic_usage.py` called `len()` on the iterator returned by `get_children`, which raised

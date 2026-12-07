@@ -12,7 +12,7 @@ Closes #
 
 - [ ] Tests added or updated (`uv run pytest`)
 - [ ] Lint passes (`uv run ruff check . && uv run ruff format --check .`)
-- [ ] Type check passes (`uv run ty check`)
+- [ ] Type check passes (`uv run ty check && uv run mypy atonix`)
 - [ ] `CHANGELOG.md` updated under `[Unreleased]` (if user-visible)
 - [ ] Documentation / README updated (if user-visible)
 - [ ] Breaking changes called out in the summary

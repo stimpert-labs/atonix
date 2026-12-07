@@ -81,6 +81,15 @@ include = ["atonix", "tests", "examples", "scripts"]
 [tool.ty.terminal]
 error-on-warning = true
 
+# mypy runs on the package only, alongside ty: it keeps the shipped py.typed package clean for
+# downstream mypy users and enforces warn_return_any, which ty has no equivalent for.
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
 [dependency-groups]
 dev = [
     "bump-my-version>=0.28.0",
@@ -88,6 +97,7 @@ dev = [
     "mkdocs>=1.6.1,<2",
     "mkdocs-material>=9.7.7",
     "mkdocstrings[python]>=1.0.6",
+    "mypy>=1.13.0",
     "pip-audit>=2.7.3",
     "pre-commit>=4.0.0",
     "pytest>=9.0.3",

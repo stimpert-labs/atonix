@@ -75,9 +75,12 @@ def main():
         logger.info(f"Retrieved {len(first_75_tags)} tags (lazy loaded)")
 
         # Example 5: Query time-series data
-        # Select a few tags to query
-        selected_tags = tags[:3]  # First 3 tags
+        # Select the first few tags that have an ID
+        selected_tags = [tag for tag in tags if tag.tag_id][:3]
         tag_ids = [tag.tag_id for tag in selected_tags if tag.tag_id]
+        if not tag_ids:
+            logger.warning("None of the tags has an ID. Cannot query data.")
+            return
 
         # Define time range (last hour)
         end_time = datetime.now(UTC)

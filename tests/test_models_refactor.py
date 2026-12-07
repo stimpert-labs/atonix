@@ -16,6 +16,12 @@ def test_model_instantiation():
     assert m.model_id == "model-123"
     assert m.alert_state is None
 
+    # constructor with the API alias: ty doesn't understand AliasChoices, so it can't see that
+    # Id fills model_id.
+    m_alias = Model(Id="model-789", Name="Alias Model")  # ty: ignore[missing-argument]
+    assert m_alias.model_id == "model-789"
+    assert m_alias.name == "Alias Model"
+
     # nested instantiation
     m_full = Model.model_validate(
         {
