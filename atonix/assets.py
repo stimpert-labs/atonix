@@ -7,7 +7,8 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
-from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _to_utc_ms_str, single
+from atonix._datetime import to_wire
+from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, single
 from atonix.object_models.assets import Asset
 
 logger = logging.getLogger(__name__)
@@ -40,9 +41,9 @@ def _children(
         "includeSelf": str(include_self).lower(),
     }
     if changed_after:
-        params["changedAfter"] = _to_utc_ms_str(changed_after)
+        params["changedAfter"] = to_wire(changed_after)
     if changed_before:
-        params["changedBefore"] = _to_utc_ms_str(changed_before)
+        params["changedBefore"] = to_wire(changed_before)
     return Pager(f"/v1/assets/{asset_id}/assets", Asset, params=params, skip=skip, take=take)
 
 
