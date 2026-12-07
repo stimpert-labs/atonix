@@ -11,7 +11,7 @@ import respx
 from httpx import Response
 
 from atonix.client import AsyncAtonixClient, AtonixClient
-from atonix.exceptions import AtonixError, QuerySizeError
+from atonix.exceptions import AtonixError, NoResultsError, QuerySizeError
 from atonix.object_models.processdata import Archive, Server, Tag, TagData
 from atonix.processdata import (
     _READ_CHUNK_LIMIT,
@@ -803,7 +803,7 @@ class TestArchiveCache:
         self._read(pd_api, "1min")
 
         for _ in range(2):
-            with pytest.raises(ValueError, match="Archive `7min` not found"):
+            with pytest.raises(NoResultsError, match="Archive `7min` not found"):
                 self._read(pd_api, "7min")
 
         assert archives.call_count == 3

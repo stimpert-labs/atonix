@@ -9,9 +9,8 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, call, collect, single
-from atonix.exceptions import QuerySizeError
-from atonix.object_models.common import APIResponse
+from atonix.base import AsyncBaseResource, BaseResource, Op, Pager, _parse_api_response, call, collect, single
+from atonix.exceptions import NoResultsError, QuerySizeError, UnexpectedResponseError
 from atonix.object_models.processdata import Archive, Server, Tag, TagData
 
 if TYPE_CHECKING:
@@ -199,10 +198,14 @@ def _parse_query_response(response_data: Any) -> list[TagData]:
         logger.debug("Response data: %s", response_data)
     else:
         logger.debug("Response data summary: %s", _summarize_query_response(response_data))
-    if not response_data.get("Success"):
-        logger.error("Failed to retrieve data: %s", response_data.get("Results"))
-        raise ValueError(response_data.get("Message") or "API returned failure with no message")
-    response = APIResponse[TagData](**response_data)
+    # The client already raises for an explicit "Success": false, so getting here without a
+    # truthy flag means the response isn't a query result at all.
+    if not isinstance(response_data, dict) or not response_data.get("Success"):
+        results = response_data.get("Results") if isinstance(response_data, dict) else None
+        logger.error("Failed to retrieve data: %s", results)
+        message = response_data.get("Message") if isinstance(response_data, dict) else None
+        raise UnexpectedResponseError(message or "Process data query response did not report success")
+    response = _parse_api_response(TagData, response_data)
 
     for tag_res in response.results:
         if _payload_logging_enabled():
@@ -288,7 +291,7 @@ def _archive_interval(server_id: str, archive: str | Archive, cache: _ArchiveCac
         server_archives = {a.name.lower(): a.interval for a in (yield from collect(_archives(server_id)))}
         cache[server_id] = server_archives
     if key not in server_archives:
-        raise ValueError(f"Archive `{archive}` not found on server: {server_id}")
+        raise NoResultsError(f"Archive `{archive}` not found on server: {server_id}")
     return server_archives[key]
 
 
@@ -310,16 +313,19 @@ def _data_for_range(
     interval = yield from _archive_interval(server_id, archive, archive_cache)
     archive_name = archive.name if isinstance(archive, Archive) else archive
 
+    # The query endpoint is a read sent as POST, so it is safe to retry (idempotent=True).
     if not _check_query_size(tag_ids, start_time, end_time, interval, chunk):
         payload = _build_query_payload(server_id, start_time, end_time, tag_ids, archive_name)
-        return _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload)))
+        return _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
 
     chunks = _plan_read_chunks(tag_ids, start_time, end_time, interval)
     logger.info("Query exceeds %d points; splitting into %d sub-queries", _READ_CHUNK_LIMIT, len(chunks))
     chunk_results = []
     for chunk_tags, chunk_start, chunk_end in chunks:
         payload = _build_query_payload(server_id, chunk_start, chunk_end, chunk_tags, archive_name)
-        chunk_results.append(_parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload))))
+        chunk_results.append(
+            _parse_query_response((yield from call("POST", "/v1/processdata/query", json=payload, idempotent=True)))
+        )
     return _merge_tag_results(tag_ids, chunk_results)
 
 
@@ -329,18 +335,20 @@ def _write_tag_data(server_id: str, archive: str, data: list[TagData]) -> Op[Non
     def _payload(tag_data: list[dict[str, Any]]) -> dict[str, Any]:
         return {"ServerId": server_id, "Archive": archive, "TagData": tag_data}
 
+    # A write stores values at given timestamps; sending it again overwrites them with the same
+    # values, so it is safe to retry (idempotent=True).
     # Pack tag entries into as few POSTs as possible without exceeding _WRITE_CHUNK_LIMIT points each.
     batch: list[dict[str, Any]] = []
     batch_points = 0
     for entry, points in _iter_tag_chunks(data):
         if batch and batch_points + points > _WRITE_CHUNK_LIMIT:
-            yield from call("POST", "/v1/processdata/write", json=_payload(batch))
+            yield from call("POST", "/v1/processdata/write", json=_payload(batch), idempotent=True)
             batch, batch_points = [], 0
         batch.append(entry)
         batch_points += points
 
     if batch:
-        yield from call("POST", "/v1/processdata/write", json=_payload(batch))
+        yield from call("POST", "/v1/processdata/write", json=_payload(batch), idempotent=True)
 
 
 # --- Public resources ---
@@ -404,6 +412,10 @@ class ProcessData(BaseResource):
 
         Returns:
             A Tag object with all detail fields populated.
+
+        Raises:
+            NoResultsError: If the API returns no tag with this ID.
+            AtonixError: If the request fails.
         """
         return self._run(_tag_details(tag_id))
 
@@ -454,8 +466,10 @@ class ProcessData(BaseResource):
             A list of TagData objects, one per tag requested.
 
         Raises:
+            ValueError: If ``start_time`` is after ``end_time``.
+            NoResultsError: If the server has no archive named ``archive``.
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
-            ValueError: If the archive name isn't found on the server.
+            AtonixError: If a request fails or returns an unexpected response.
         """
         return self._run(_data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache))
 
@@ -535,6 +549,10 @@ class AsyncProcessData(AsyncBaseResource):
 
         Returns:
             A Tag object with all detail fields populated.
+
+        Raises:
+            NoResultsError: If the API returns no tag with this ID.
+            AtonixError: If the request fails.
         """
         return await self._run(_tag_details(tag_id))
 
@@ -585,8 +603,10 @@ class AsyncProcessData(AsyncBaseResource):
             A list of TagData objects, one per tag requested.
 
         Raises:
+            ValueError: If ``start_time`` is after ``end_time``.
+            NoResultsError: If the server has no archive named ``archive``.
             QuerySizeError: If the query exceeds the point limit and ``chunk`` is False.
-            ValueError: If the archive name isn't found on the server.
+            AtonixError: If a request fails or returns an unexpected response.
         """
         return await self._run(
             _data_for_range(server_id, start_time, end_time, tag_ids, archive, chunk, self._archive_cache)

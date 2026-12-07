@@ -21,7 +21,7 @@ from atonix.exceptions import (
     RateLimitError,
     ServerError,
 )
-from tests.conftest import BASE_URL, make_api_response, make_asset
+from tests.conftest import BASE_URL, make_api_response, make_asset, make_issue
 
 
 class TestAuth:
@@ -814,3 +814,150 @@ class TestMaxRetries:
     def test_negative_max_retries_rejected(self, mock_private_key):
         with pytest.raises(ValueError, match="max_retries"):
             AtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=-1)
+
+
+ISSUE_ID = "11111111-1111-1111-1111-111111111111"
+SERVER_ID = "33333333-3333-3333-3333-333333333333"
+
+
+def _new_issue():
+    from atonix.object_models.issues import IssueCreate
+
+    return IssueCreate(
+        asset_id="00000000-0000-0000-0000-000000000001",
+        title="New Issue",
+        category_desc="Maintenance",
+        issue_class_type_desc="Mechanical",
+    )
+
+
+class TestIdempotentRetries:
+    """Non-idempotent requests are never replayed once the server may have acted on them (#97)."""
+
+    @pytest.fixture
+    def client(self, mock_private_key, monkeypatch):
+        monkeypatch.setattr("atonix.client.time.sleep", lambda _: None)
+        return AtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=3)
+
+    @respx.mock
+    def test_create_issue_502_is_not_retried(self, client):
+        route = respx.post(f"{BASE_URL}/v1/issues").mock(return_value=Response(502, json={"Success": False}))
+
+        with pytest.raises(ServerError):
+            client.issues.create_issue(_new_issue())
+        assert route.call_count == 1
+
+    @respx.mock
+    def test_create_issue_read_timeout_is_not_retried(self, client):
+        route = respx.post(f"{BASE_URL}/v1/issues").mock(side_effect=httpx.ReadTimeout("timed out"))
+
+        with pytest.raises(APIError, match="Network error"):
+            client.issues.create_issue(_new_issue())
+        assert route.call_count == 1
+
+    @pytest.mark.parametrize(
+        "error", [httpx.ReadTimeout("timed out"), httpx.RemoteProtocolError("server disconnected")]
+    )
+    @respx.mock
+    def test_add_keyword_ambiguous_error_is_not_retried(self, client, error):
+        route = respx.post(f"{BASE_URL}/v1/issues/{ISSUE_ID}/keywords").mock(side_effect=error)
+
+        with pytest.raises(APIError, match="Network error"):
+            client.issues.add_keyword(ISSUE_ID, "pump")
+        assert route.call_count == 1
+
+    @respx.mock
+    def test_create_discussion_entry_503_is_not_retried(self, client):
+        from atonix.object_models.issues import IssueDiscussionEntryCreate
+
+        route = respx.post(f"{BASE_URL}/v1/issues/{ISSUE_ID}/discussionentries").mock(
+            return_value=Response(503, json={"Success": False})
+        )
+
+        with pytest.raises(ServerError):
+            client.issues.create_discussion_entry(ISSUE_ID, IssueDiscussionEntryCreate(title="t", contents="c"))
+        assert route.call_count == 1
+
+    @pytest.mark.parametrize("status", [502, 503])
+    @respx.mock
+    def test_get_5xx_is_retried(self, client, status):
+        route = respx.get(f"{BASE_URL}/v1/assets")
+        route.side_effect = [Response(status, json={"Success": False}), Response(200, json=make_api_response([]))]
+
+        assert client.get("/v1/assets")["Success"] is True
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_get_read_timeout_is_retried(self, client):
+        route = respx.get(f"{BASE_URL}/v1/assets")
+        route.side_effect = [httpx.ReadTimeout("timed out"), Response(200, json=make_api_response([]))]
+
+        assert client.get("/v1/assets")["Success"] is True
+        assert route.call_count == 2
+
+    @pytest.mark.parametrize(
+        "error",
+        [httpx.ConnectError("refused"), httpx.ConnectTimeout("timed out"), httpx.PoolTimeout("pool full")],
+    )
+    @respx.mock
+    def test_post_connection_failure_is_retried(self, client, error):
+        """The request never reached the server, so retrying can't duplicate it."""
+        route = respx.post(f"{BASE_URL}/v1/issues")
+        route.side_effect = [error, Response(200, json=make_api_response([make_issue()], type_name="Issue"))]
+
+        client.issues.create_issue(_new_issue())
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_post_429_is_retried(self, client):
+        """The server rejected the request without processing it."""
+        route = respx.post(f"{BASE_URL}/v1/issues")
+        route.side_effect = [
+            Response(429, json={"Success": False}),
+            Response(200, json=make_api_response([make_issue()], type_name="Issue")),
+        ]
+
+        client.issues.create_issue(_new_issue())
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_post_opt_in_idempotent_is_retried(self, client):
+        route = respx.post(f"{BASE_URL}/v1/custom")
+        route.side_effect = [Response(502, json={"Success": False}), Response(200, json={"Success": True})]
+
+        client.post("/v1/custom", json={}, idempotent=True)
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_get_opt_out_idempotent_is_not_retried(self, client):
+        route = respx.get(f"{BASE_URL}/v1/assets").mock(return_value=Response(502, json={"Success": False}))
+
+        with pytest.raises(ServerError):
+            client.get("/v1/assets", idempotent=False)
+        assert route.call_count == 1
+
+    @respx.mock
+    def test_patch_issue_is_retried(self, client):
+        from atonix.object_models.issues import IssuePatch
+
+        route = respx.patch(f"{BASE_URL}/v1/issues/{ISSUE_ID}")
+        route.side_effect = [
+            httpx.ReadTimeout("timed out"),
+            Response(200, json=make_api_response([make_issue()], type_name="Issue")),
+        ]
+
+        client.issues.patch_issue(ISSUE_ID, IssuePatch(title="Renamed"))
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_process_data_write_is_retried(self, client):
+        from datetime import UTC, datetime
+
+        from atonix.object_models.processdata import TagData
+
+        route = respx.post(f"{BASE_URL}/v1/processdata/write")
+        route.side_effect = [Response(503, json={"Success": False}), Response(200, json=make_api_response([]))]
+
+        data = [TagData(tag_id="tag1", timestamps=[datetime(2024, 1, 1, tzinfo=UTC)], values=[1.0], statuses=[0])]
+        client.process_data.write_tag_data(SERVER_ID, "1min", data)
+        assert route.call_count == 2
