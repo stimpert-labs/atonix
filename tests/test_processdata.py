@@ -10,8 +10,9 @@ import pytest
 import respx
 from httpx import Response
 
-from atonix.exceptions import AtonixError, QuerySizeError
-from atonix.object_models.processdata import Server, Tag, TagData, TagRecord
+from atonix.client import AsyncAtonixClient, AtonixClient
+from atonix.exceptions import AtonixError, NoResultsError, QuerySizeError
+from atonix.object_models.processdata import Archive, Server, Tag, TagData, TagRecord
 from atonix.processdata import (
     _READ_CHUNK_LIMIT,
     ProcessData,
@@ -22,6 +23,8 @@ from atonix.processdata import (
 from tests.conftest import (
     BASE_URL,
     make_api_response,
+    make_archive,
+    make_archives,
     make_servers,
     make_tag,
     make_tags,
@@ -809,3 +812,176 @@ class TestGetAdjacentRecord:
 
         with pytest.raises(AtonixError, match="Bad archive"):
             ProcessData(mock_client).get_adjacent_record(self.SERVER_ID, [self.TAG_A], self.AT, "nope")
+
+
+class TestArchiveCache:
+    """get_data_for_range caches archive intervals per server on the resource (#25)."""
+
+    SERVER_ID = "33333333-3333-3333-3333-333333333333"
+    OTHER_SERVER_ID = "55555555-5555-5555-5555-555555555555"
+    TAG_ID = "44444444-4444-4444-4444-444444444444"
+    START = datetime(2024, 1, 15, 12, 0, tzinfo=UTC)
+    END = datetime(2024, 1, 15, 12, 30, tzinfo=UTC)
+
+    def _mock(self, *server_ids: str) -> list[respx.Route]:
+        routes = [
+            respx.get(f"{BASE_URL}/v1/processdata/servers/{sid}/archives").mock(
+                return_value=Response(200, json=make_api_response(make_archives(4)))
+            )
+            for sid in server_ids
+        ]
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=query_echo_side_effect)
+        return routes
+
+    def _read(self, pd_api: ProcessData, archive, server_id: str = SERVER_ID) -> list[TagData]:
+        return pd_api.get_data_for_range(server_id, self.START, self.END, [self.TAG_ID], archive)
+
+    @respx.mock
+    def test_repeated_reads_look_up_archives_once(self, mock_client):
+        (archives,) = self._mock(self.SERVER_ID)
+        pd_api = ProcessData(mock_client)
+
+        for _ in range(3):
+            self._read(pd_api, "1min")
+
+        assert archives.call_count == 1
+        assert respx.calls.call_count == 4  # 1 lookup + 3 queries
+
+    @respx.mock
+    def test_other_archive_on_same_server_is_served_from_cache(self, mock_client):
+        """One lookup caches every archive on the server, matched case-insensitively."""
+        (archives,) = self._mock(self.SERVER_ID)
+        pd_api = ProcessData(mock_client)
+
+        self._read(pd_api, "1min")
+        self._read(pd_api, "60MIN")
+
+        assert archives.call_count == 1
+        assert json.loads(respx.calls[-1].request.content)["Archive"] == "60MIN"
+
+    @respx.mock
+    def test_cache_is_per_server(self, mock_client):
+        first, second = self._mock(self.SERVER_ID, self.OTHER_SERVER_ID)
+        pd_api = ProcessData(mock_client)
+
+        self._read(pd_api, "1min")
+        self._read(pd_api, "1min", server_id=self.OTHER_SERVER_ID)
+        self._read(pd_api, "1min", server_id=self.OTHER_SERVER_ID)
+
+        assert first.call_count == 1
+        assert second.call_count == 1
+
+    @respx.mock
+    def test_cache_is_per_resource_instance(self, mock_private_key):
+        """Each client starts with an empty cache."""
+        (archives,) = self._mock(self.SERVER_ID)
+        for _ in range(2):
+            client = AtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=1)
+            self._read(client.process_data, "1min")
+            client.close()
+
+        assert archives.call_count == 2
+
+    @respx.mock
+    def test_archive_object_skips_lookup(self, mock_client):
+        (archives,) = self._mock(self.SERVER_ID)
+
+        self._read(ProcessData(mock_client), Archive(Name="5min", Interval=300))
+
+        assert archives.call_count == 0
+        assert json.loads(respx.calls.last.request.content)["Archive"] == "5min"
+
+    @respx.mock
+    def test_archive_object_interval_sizes_the_query(self, mock_client):
+        """The interval comes from the Archive object, so it drives chunking without a lookup."""
+        self._mock(self.SERVER_ID)
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+
+        ProcessData(mock_client).get_data_for_range(
+            self.SERVER_ID, start, start + timedelta(days=200), [self.TAG_ID], Archive(Name="1min", Interval=60)
+        )
+
+        assert respx.calls.call_count == 2  # 288,001 points at 60s: two time windows, no lookup
+
+    @respx.mock
+    def test_unknown_archive_refetches_and_raises(self, mock_client):
+        """A name missing from the cache triggers a fresh lookup, in case the archive is new."""
+        (archives,) = self._mock(self.SERVER_ID)
+        pd_api = ProcessData(mock_client)
+        self._read(pd_api, "1min")
+
+        for _ in range(2):
+            with pytest.raises(NoResultsError, match="Archive `7min` not found"):
+                self._read(pd_api, "7min")
+
+        assert archives.call_count == 3
+
+    @respx.mock
+    def test_new_archive_found_after_refetch(self, mock_client):
+        respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            side_effect=[
+                Response(200, json=make_api_response([make_archive("1min", 60)])),
+                Response(200, json=make_api_response([make_archive("1min", 60), make_archive("10min", 600)])),
+            ]
+        )
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=query_echo_side_effect)
+        pd_api = ProcessData(mock_client)
+
+        self._read(pd_api, "1min")
+        self._read(pd_api, "10min")
+        self._read(pd_api, "10min")
+        self._read(pd_api, "1min")
+
+        assert respx.routes[0].call_count == 2
+
+    @respx.mock
+    def test_lookup_reads_every_page(self, mock_client):
+        """Archives past the first page (take=50) are found and cached too."""
+        first_page = [make_archive(f"a{i}", 60) for i in range(50)]
+        route = respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            side_effect=[
+                Response(200, json=make_api_response(first_page)),
+                Response(200, json=make_api_response([make_archive("late", 3600)])),
+            ]
+        )
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=query_echo_side_effect)
+        pd_api = ProcessData(mock_client)
+
+        self._read(pd_api, "late")
+        self._read(pd_api, "a0")
+
+        assert route.call_count == 2
+        assert [c.request.url.params["skip"] for c in route.calls] == ["0", "50"]
+
+    @respx.mock
+    def test_failed_lookup_is_not_cached(self, mock_client):
+        route = respx.get(f"{BASE_URL}/v1/processdata/servers/{self.SERVER_ID}/archives").mock(
+            side_effect=[
+                Response(500, json={"Results": [{"Message": "boom"}]}),
+                Response(200, json=make_api_response(make_archives(4))),
+            ]
+        )
+        respx.post(f"{BASE_URL}/v1/processdata/query").mock(side_effect=query_echo_side_effect)
+        pd_api = ProcessData(mock_client)
+
+        with pytest.raises(AtonixError):
+            self._read(pd_api, "1min")
+        self._read(pd_api, "1min")
+
+        assert route.call_count == 2
+
+    @pytest.mark.anyio
+    @respx.mock
+    async def test_async_repeated_reads_look_up_archives_once(self, mock_private_key):
+        (archives,) = self._mock(self.SERVER_ID)
+        async with AsyncAtonixClient(api_key="testkey", private_key=mock_private_key, max_retries=1) as client:
+            for archive in ("1min", "1MIN", "5min"):
+                await client.process_data.get_data_for_range(
+                    self.SERVER_ID, self.START, self.END, [self.TAG_ID], archive
+                )
+            await client.process_data.get_data_for_range(
+                self.SERVER_ID, self.START, self.END, [self.TAG_ID], Archive(Name="raw", Interval=0)
+            )
+
+        assert archives.call_count == 1
+        assert respx.calls.call_count == 5
