@@ -152,6 +152,10 @@ class Issues(BaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return self._run(_issue(issue_id))
 
@@ -303,6 +307,10 @@ class AsyncIssues(AsyncBaseResource):
 
         Returns:
             An Issue object.
+
+        Raises:
+            NoResultsError: If the API returns no issue with this ID.
+            AtonixError: If the request fails.
         """
         return await self._run(_issue(issue_id))
 

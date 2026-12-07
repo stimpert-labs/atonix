@@ -1,16 +1,20 @@
 # Error handling
 
-Everything the library raises derives from [`AtonixError`][atonix.AtonixError], so one `except`
-catches it all. HTTP failures map to specific subclasses:
+Everything the library raises for an API call derives from [`AtonixError`][atonix.AtonixError], so
+one `except` catches it all. Failures map to specific subclasses. The API sometimes reports an error
+inside an HTTP 200 response (`"Success": false` with a code in `Results`); that code is mapped the
+same way as an HTTP status, so a 404 or 429 in the body raises `NotFoundError` or `RateLimitError`.
 
 | Exception                                                 | Raised for                                                      |
 | --------------------------------------------------------- | --------------------------------------------------------------- |
 | [`AuthenticationError`][atonix.AuthenticationError]       | 401: bad API key, bad signature, or [clock skew](../getting-started/authentication.md#clock-synchronization) |
 | [`PermissionDeniedError`][atonix.PermissionDeniedError]   | 403                                                             |
 | [`NotFoundError`][atonix.NotFoundError]                   | 404                                                             |
+| [`NoResultsError`][atonix.NoResultsError]                 | A single-item lookup (asset, issue, tag, model config, archive) that came back empty. A `NotFoundError` |
 | [`RateLimitError`][atonix.RateLimitError]                 | 429, after all retries                                          |
 | [`ServerError`][atonix.ServerError]                       | 5xx, after all retries                                          |
 | [`APIError`][atonix.APIError]                             | Other non-success responses and network failures                |
+| [`UnexpectedResponseError`][atonix.UnexpectedResponseError] | A success response whose content isn't what the endpoint returns. An `APIError` |
 | [`QuerySizeError`][atonix.QuerySizeError]                 | A process data read over the point limit with `chunk=False`     |
 
 ```python
@@ -44,20 +48,34 @@ Retries never send a request twice when the first attempt could already have tak
 For your own calls through `client.request()` (or `get`/`post`/...), pass `idempotent=True` to allow
 retries on a `POST` you know is safe to repeat, or `idempotent=False` to turn them off for one request.
 
-## Inspecting `APIError`
+## Inspecting an error
 
-[`APIError`][atonix.APIError] carries the HTTP status and raw body when there is one:
+Every `AtonixError` raised for a response carries its context:
+
+- `status_code`: the HTTP status (`None` for network errors and checks made before sending)
+- `response_content`: the raw response body
+- `code`: the error code from the body's `Results`, when there is one. For an error reported
+  inside an HTTP 200, `status_code` is `200` and `code` holds the real failure, such as `"404"`.
+
+[`RateLimitError`][atonix.RateLimitError] also has `retry_after`, the seconds the server asked you
+to wait (from the `Retry-After` header), or `None`.
 
 ```python
-from atonix import APIError
+import time
+
+from atonix import AtonixError, RateLimitError
 
 try:
     ...
-except APIError as e:
-    print(e.status_code, e.response_content)
+except RateLimitError as e:
+    time.sleep(e.retry_after or 30)
+except AtonixError as e:
+    print(type(e).__name__, e.status_code, e.code, e.response_content)
 ```
 
-## `QuerySizeError` and `ValueError`
+## `ValueError` compatibility
 
-[`QuerySizeError`][atonix.QuerySizeError] also subclasses `ValueError`, so older code that caught
-`ValueError` for oversized reads keeps working.
+[`NoResultsError`][atonix.NoResultsError], [`UnexpectedResponseError`][atonix.UnexpectedResponseError]
+and [`QuerySizeError`][atonix.QuerySizeError] also subclass `ValueError`, because those situations
+used to raise a bare `ValueError` (or a `pydantic.ValidationError`, which is one). Older code that
+caught `ValueError` keeps working. New code should catch the Atonix classes.

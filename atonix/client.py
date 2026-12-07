@@ -137,6 +137,86 @@ def _should_retry_error(error: httpx.RequestError, idempotent: bool) -> bool:
     return idempotent or isinstance(error, _NOT_SENT_ERRORS)
 
 
+_CODE_EXCEPTIONS: dict[int, type[AtonixError]] = {
+    401: AuthenticationError,
+    403: PermissionDeniedError,
+    404: NotFoundError,
+    429: RateLimitError,
+}
+
+_UNKNOWN_ERROR = "Unknown Error"
+
+
+def _exception_for_code(code: int | str | None) -> type[AtonixError]:
+    """Map an HTTP status, or an error code from a response body, to an exception class.
+
+    401, 403, 404 and 429 map to their specific classes and any 5xx to ``ServerError``.
+    Everything else, including codes that aren't numbers, is an ``APIError``.
+    """
+    if code is None:
+        return APIError
+    try:
+        number = int(code)
+    except ValueError:
+        return APIError
+    if number in _CODE_EXCEPTIONS:
+        return _CODE_EXCEPTIONS[number]
+    if 500 <= number < 600:
+        return ServerError
+    return APIError
+
+
+def _is_false(value: object) -> bool:
+    """Whether a body's ``Success`` flag says the request failed (``false`` or ``"false"``)."""
+    return value is False or (isinstance(value, str) and value.lower() == "false")
+
+
+def _body_error(data: Any) -> tuple[str, int | str | None] | None:
+    """Return ``(message, code)`` from a body's first ``Results`` entry, or ``None`` if there is none."""
+    if not isinstance(data, dict):
+        return None
+    results = data.get("Results")
+    if not results or not isinstance(results, list) or not isinstance(results[0], dict):
+        return None
+    message = results[0].get("Message")
+    code = results[0].get("Code")
+    return (str(message) if message else _UNKNOWN_ERROR), (code if isinstance(code, (int, str)) else None)
+
+
+def _parse_retry_after(response: httpx.Response) -> float | None:
+    """Seconds to wait from a ``Retry-After`` header (delta-seconds or HTTP-date), or ``None``."""
+    value = response.headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _build_error(
+    exception_cls: type[AtonixError], message: str, response: httpx.Response, code: int | str | None
+) -> AtonixError:
+    """Create ``exception_cls`` with the response's status, body and error code attached."""
+    context: dict[str, Any] = {
+        "status_code": response.status_code,
+        "response_content": response.text,
+        "code": code,
+    }
+    if issubclass(exception_cls, AuthenticationError):
+        message += _clock_skew_hint(message, response)
+    if issubclass(exception_cls, RateLimitError):
+        return exception_cls(message, retry_after=_parse_retry_after(response), **context)
+    return exception_cls(message, **context)
+
+
 def _encode_json_body(body: Any) -> bytes:
     """Serialize a JSON request body once, to the exact bytes that are signed and sent.
 
@@ -491,62 +571,46 @@ class _BaseAtonixClient:
         return max(1, self._max_retries)
 
     def _handle_response(self, response: httpx.Response, cause: BaseException | None = None) -> Any:
-        """Maps HTTP status codes to Atonix exceptions."""
+        """Return the parsed body of a successful response, or raise the matching ``AtonixError``.
+
+        A response fails when its HTTP status isn't 2xx, or when it is 2xx but the body says
+        ``Success: false``. Both cases are mapped by ``_exception_for_code``: the HTTP status
+        for the first, the body's ``Results[0].Code`` for the second.
+        """
         if response.is_success:
             try:
                 data = response.json()
-                if isinstance(data, dict):
-                    success = data.get("Success")
-                    if success is False or (isinstance(success, str) and success.lower() == "false"):
-                        msg = f"API Error (HTTP {response.status_code})"
-                        code = response.status_code
-
-                        if data.get("Results"):
-                            err = data["Results"][0]
-                            if isinstance(err, dict):
-                                err_msg = err.get("Message", "Unknown Error")
-                                err_code = err.get("Code", code)
-                                msg = f"{err_code}: {err_msg}"
-
-                                if str(err_code) == "401":
-                                    raise AuthenticationError(msg + _clock_skew_hint(msg, response)) from cause
-                                elif str(err_code) == "403":
-                                    raise PermissionDeniedError(msg) from cause
-                                elif str(err_code) == "404":
-                                    raise NotFoundError(msg) from cause
-
-                        raise APIError(msg, status_code=response.status_code, response_content=response.text) from cause
-
-                return data
             except json.JSONDecodeError:
                 return response.text
+            if isinstance(data, dict) and _is_false(data.get("Success")):
+                error = _body_error(data)
+                if error is None:
+                    raise APIError(
+                        f"API Error (HTTP {response.status_code})",
+                        status_code=response.status_code,
+                        response_content=response.text,
+                    ) from cause
+                err_msg, err_code = error
+                shown_code = response.status_code if err_code is None else err_code
+                raise _build_error(
+                    _exception_for_code(err_code), f"{shown_code}: {err_msg}", response, err_code
+                ) from cause
+            return data
 
         msg = f"{response.status_code} Error: {response.reason_phrase}"
+        body_code: int | str | None = None
         try:
             data = response.json()
-            if data.get("Results"):
-                err = data["Results"][0]
-                if isinstance(err, dict) and "Message" in err:
-                    msg = f"{response.status_code}: {err.get('Message')} (Code: {err.get('Code')})"
         except (ValueError, json.JSONDecodeError):
             msg = f"{response.status_code} Error: {response.text}"
+        else:
+            error = _body_error(data)
+            if error is not None:
+                err_msg, body_code = error
+                if err_msg != _UNKNOWN_ERROR:
+                    msg = f"{response.status_code}: {err_msg} (Code: {body_code})"
 
-        error_map = {
-            401: AuthenticationError,
-            403: PermissionDeniedError,
-            404: NotFoundError,
-            429: RateLimitError,
-        }
-
-        exception_cls: type[AtonixError] = error_map.get(response.status_code, APIError)
-        if exception_cls is APIError and 500 <= response.status_code < 600:
-            exception_cls = ServerError
-
-        if exception_cls is APIError:
-            raise APIError(msg, status_code=response.status_code, response_content=response.text) from cause
-        if exception_cls is AuthenticationError:
-            msg = msg + _clock_skew_hint(msg, response)
-        raise exception_cls(msg) from cause
+        raise _build_error(_exception_for_code(response.status_code), msg, response, body_code) from cause
 
 
 class AtonixClient(_BaseAtonixClient):

@@ -21,7 +21,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
-from atonix.exceptions import APIError
+from pydantic import ValidationError
+
+from atonix.exceptions import NoResultsError, UnexpectedResponseError
 from atonix.object_models.common import APIResponse
 
 if TYPE_CHECKING:
@@ -37,19 +39,34 @@ def _to_utc_ms_str(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _parse_api_response(result_type: type[T], data: dict[str, Any]) -> APIResponse[T]:
-    """Parse raw response data into an ``APIResponse`` parametrized with ``result_type`` at runtime."""
+def _parse_api_response(result_type: type[T], data: Any) -> APIResponse[T]:
+    """Parse raw response data into an ``APIResponse`` parametrized with ``result_type`` at runtime.
+
+    Raises:
+        UnexpectedResponseError: If ``data`` doesn't have the shape of that response.
+    """
+    if not isinstance(data, dict):
+        raise UnexpectedResponseError(f"Expected a JSON object response, got {type(data).__name__}")
     # Static checkers reject subscripting a generic with a runtime variable, but
     # Pydantic needs the concrete parametrization to validate the result items.
     response_model: type[APIResponse[T]] = cast(Any, APIResponse)[result_type]
-    return response_model(**data)
+    try:
+        return response_model(**data)
+    except ValidationError as e:
+        raise UnexpectedResponseError(f"Unexpected response for {result_type.__name__}: {e}") from e
 
 
-def _first_result(result_type: type[T], data: dict[str, Any], error: str) -> T:
-    """Parse ``data`` and return its first result, raising ``APIError(error)`` when there is none."""
+def _first_result(result_type: type[T], data: Any, error: str) -> T:
+    """Parse ``data`` and return its first result.
+
+    For a write (create or update) whose response should echo the item back.
+
+    Raises:
+        UnexpectedResponseError: With message ``error`` when the response holds no result.
+    """
     results = _parse_api_response(result_type, data).results
     if not results:
-        raise APIError(error)
+        raise UnexpectedResponseError(error)
     return results[0]
 
 
@@ -86,12 +103,13 @@ def single(endpoint: str, result_type: type[T], params: dict[str, Any] | None = 
     """Operation that GETs an endpoint returning a wrapped list and returns its first result.
 
     Raises:
-        ValueError: If no results were found in the response.
+        NoResultsError: If the response holds no result.
+        UnexpectedResponseError: If the response doesn't have the expected shape.
     """
     data = yield Call("GET", endpoint, params)
     response = _parse_api_response(result_type, data)
     if not response.results:
-        raise ValueError(f"No results found for {endpoint}")
+        raise NoResultsError(f"No results found for {endpoint}")
     return response.results[0]
 
 
