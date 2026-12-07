@@ -938,7 +938,7 @@ class TestAsyncModelsEdgeCases:
     @respx.mock
     async def test_get_model_from_model_object(self, async_mock_client):
         """async get_model should accept a Model object and use model_copy()."""
-        input_model = Model(Id="model-obj", Name="Original")
+        input_model = Model(model_id="model-obj", name="Original")
         result = await async_mock_client.models.get_model(input_model)
         assert result.model_id == "model-obj"
         assert result.name == "Original"

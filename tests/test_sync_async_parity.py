@@ -333,7 +333,7 @@ SCENARIOS = [
         "models.get_model everything",
         "models",
         "get_model",
-        (Model(Id=MODEL_ID, Name="Existing"),),
+        (Model(model_id=MODEL_ID, name="Existing"),),
         {"include_config": True, "include_state": True, "include_actions": True, "actions_changed_after": AFTER},
         routes=[
             ("GET", f"/v1/models/{MODEL_ID}/config", [ok([make_model_config()])]),
@@ -479,12 +479,14 @@ SCENARIOS = [
             SERVER_ID,
             "1min",
             [
-                TagData(
-                    TagId=f"tag-{n}",
-                    Data={
-                        "Timestamps": [(AFTER + timedelta(minutes=i)).isoformat() for i in range(20_000)],
-                        "Values": [float(i) for i in range(20_000)],
-                    },
+                TagData.model_validate(
+                    {
+                        "TagId": f"tag-{n}",
+                        "Data": {
+                            "Timestamps": [(AFTER + timedelta(minutes=i)).isoformat() for i in range(20_000)],
+                            "Values": [float(i) for i in range(20_000)],
+                        },
+                    }
                 )
                 for n in range(2)
             ],

@@ -12,21 +12,31 @@ from tests.conftest import BASE_URL
 def test_model_instantiation():
     """Test that Model can be instantiated with minimal and full data."""
     # minimal
-    m = Model(Id="model-123")
+    m = Model.model_validate({"Id": "model-123"})
     assert m.model_id == "model-123"
     assert m.alert_state is None
 
+    # constructor with the API alias: ty doesn't understand AliasChoices, so it can't see that
+    # Id fills model_id.
+    m_alias = Model(Id="model-789", Name="Alias Model")  # ty: ignore[missing-argument]
+    assert m_alias.model_id == "model-789"
+    assert m_alias.name == "Alias Model"
+
     # nested instantiation
-    m_full = Model(
-        Id="model-456",
-        Name="Test Model",
-        AlertState={"Active": True, "EvaluationTime": "2023-01-01T00:00:00Z"},
-        Actions=[
-            {"ActionNote": "Note", "ActionType": "Type", "ChangeDate": "2023-01-01T00:00:00Z", "ChangedBy": "User"}
-        ],
+    m_full = Model.model_validate(
+        {
+            "Id": "model-456",
+            "Name": "Test Model",
+            "AlertState": {"Active": True, "EvaluationTime": "2023-01-01T00:00:00Z"},
+            "Actions": [
+                {"ActionNote": "Note", "ActionType": "Type", "ChangeDate": "2023-01-01T00:00:00Z", "ChangedBy": "User"}
+            ],
+        }
     )
     assert m_full.model_id == "model-456"
+    assert m_full.alert_state is not None
     assert m_full.alert_state.active is True
+    assert m_full.actions is not None
     assert len(m_full.actions) == 1
     assert m_full.actions[0].action_note == "Note"
 
@@ -42,7 +52,7 @@ def test_get_model_id_only(mock_client):
 @respx.mock
 def test_get_model_from_obj(mock_client):
     """Test get_model passing a Model object."""
-    input_model = Model(Id="model-obj", Name="Existing Name")
+    input_model = Model(model_id="model-obj", name="Existing Name")
 
     m = mock_client.models.get_model(input_model)
     assert m.model_id == "model-obj"
